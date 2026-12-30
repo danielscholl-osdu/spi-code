@@ -50,6 +50,8 @@ interface Scene {
   unread?: true;
   events?: readonly ThreadWireEvent[];
   jobs?: readonly JobSummary[];
+  /** Ended commands whose log the host no longer holds. */
+  dropped?: readonly string[];
   checks?: Checks;
   changed?: boolean;
   publication?: Payload<"thread.publication.result">["publication"];
@@ -418,7 +420,8 @@ export const THREAD_JOB_SCENES: readonly Scene[] = [
     status: "Working",
     events: journal([...SECOND, ...turn("t4", "09:07:45", undefined, undefined, undefined)]),
     jobs: [WAIT_FAILED, RAN],
-    shows: ["Ended · exit 0 · ran 3m 44s · 09:07", "Tests run: 86"],
+    shows: ["Ended · exit 0 · ran 3m 44s · 09:07", "Tests run: 86", "Log"],
+    hides: ["Log not kept"],
   },
   {
     ...quiet,
@@ -473,7 +476,13 @@ export const THREAD_JOB_SCENES: readonly Scene[] = [
       }),
       ended(command("quit", ["test", "legal"], "09:04:06"), "09:05:00", "quit"),
     ],
-    shows: ["Failed · exit 1", "Could not start · no service named legl", "Stopped · ran 2m 33s"],
+    dropped: ["quit"],
+    shows: [
+      "Failed · exit 1",
+      "Could not start · no service named legl",
+      "Stopped · ran 2m 33s",
+      "Log not kept",
+    ],
   },
   {
     ...quiet,
@@ -744,7 +753,21 @@ export async function captureThreadJobs(context: ThreadJobsCapture): Promise<str
     if (type === "thread.job.stop") stops++;
     if (type === "thread.jobs")
       send("thread.jobs.result", { threadId: thread, jobs: jobsOf(scene) }, id);
-    else if (type === "thread.request.checks")
+    else if (type === "thread.job.log") {
+      const { jobId, stream } = payload;
+      const kept = !scene.dropped?.includes(jobId);
+      const lastLine = jobsOf(scene).find((job) => job.jobId === jobId)?.lastLine;
+      const text = kept && stream === "stdout" && lastLine ? `${lastLine}\n` : "";
+      send(
+        "thread.job.log.result",
+        {
+          ...{ threadId: thread, jobId, stream, text, eof: true },
+          nextOffset: Buffer.byteLength(text),
+          ...(kept ? {} : { available: false }),
+        },
+        id,
+      );
+    } else if (type === "thread.request.checks")
       send(
         "thread.request.checks.result",
         { threadId: thread, ...(scene.checks ?? { request: null, read: null }) },

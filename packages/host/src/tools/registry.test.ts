@@ -78,7 +78,6 @@ describe("appendix A session boundary", () => {
     for (const [name, args] of [
       ["k8s_get", { resource: "secrets" }],
       ["merge_pr", { kind: "cascade" }],
-      ["run_command", { command: "git push" }],
     ] as const) {
       await expect(session.callTool(name, args)).rejects.toThrow("arguments refused");
     }
@@ -94,7 +93,7 @@ describe("appendix A session boundary", () => {
       "job_status",
       "update_plan",
       "gh",
-      "spi",
+      "shell",
       "open_upstream_mr",
       "dispatch_env_reset",
     ]);

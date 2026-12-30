@@ -8,7 +8,7 @@ import { Icon, type IconName } from "../components/icons/Icon.js";
 import { JobMarkIcon, JobParts } from "./JobParts.js";
 import { jobClock } from "./JobRow.js";
 import { jobsStore } from "./jobs-store.js";
-import { useStopping } from "./use-jobs.js";
+import { useEndedLog, useStopping } from "./use-jobs.js";
 
 const ICONS: Readonly<Record<JobView["icon"], IconName>> = {
   command: "term",
@@ -48,10 +48,11 @@ function NowJob({
     clock: jobClock,
     stopping,
     lost,
+    log: useEndedLog(threadId, jobId),
     own,
     unreported: isUnreported(job, working, now),
   });
-  const { name, code, control, detail, mark, note, opens, tone } = view;
+  const { name, code, control, detail, gone, mark, note, opens, tone } = view;
   const stop = (event: MouseEvent<HTMLButtonElement>) => {
     // The control goes once pressed, so focus stays with the block.
     event.currentTarget.closest<HTMLElement>(".now-block")?.focus({ preventScroll: true });
@@ -99,7 +100,7 @@ function NowJob({
         </span>
         {press}
       </div>
-      {(detail || opens) && (
+      {(detail || opens || gone) && (
         <div className="now-detail">
           {detail && !note && (
             <span className={detail.code && "job-code"} data-tone={detail.tone} title={detail.text}>
@@ -111,6 +112,7 @@ function NowJob({
               <JobParts parts={[detail, { text: note }]} />
             </span>
           )}
+          {gone && <span className="job-gone">{gone}</span>}
           {opens && (
             <button
               type="button"

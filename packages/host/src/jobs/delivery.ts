@@ -1,9 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type JobEnded, JobStatusSchema } from "@spi-code/contracts";
+import { type JobEnded, JobEndedSchema, JobStatusSchema } from "@spi-code/contracts";
 import type { JobNotice, ThreadEngine } from "@spi-code/threads";
 import type { TurnToolOffer } from "../tools/spi-reads.js";
+import { unprinted } from "./job-output.js";
 import type { JobLedger } from "./ledger.js";
 
 type Engine = Pick<
@@ -11,14 +12,25 @@ type Engine = Pick<
   "giveJobNotice" | "hasThread" | "jobDelivery" | "postJobNotice"
 >;
 
-/** All that Copilot is told of an ending. */
+/** An ending as the journal holds it. The turn that gets it gets the output from memory. */
 export function noticeOf(job: JobEnded): JobNotice {
-  const { jobId: id, outcome, result, exitCode, ending, kind } = job;
+  const { jobId: id, outcome, result, exitCode, ending, kind } = unprinted(job);
   const cutOff = ending === "quit" || (ending === undefined && outcome === "cancelled");
   const effects =
     kind === "wait" ? "A check wait changes nothing." : "The command's effects are unknown.";
   const reason = [job.reason, cutOff ? effects : undefined].filter(Boolean).join(" ");
   return { id, outcome, result, exitCode, ...(reason ? { reason } : {}) };
+}
+
+/** A job tool's result as the journal holds it: how the job stands, and nothing it printed. */
+export function journalResult(result: string | null): string | null {
+  try {
+    const job = JSON.parse(result ?? "") as { state?: unknown };
+    if (job.state !== "ended") return result;
+    return JSON.stringify(unprinted(JobEndedSchema.parse(job)));
+  } catch {
+    return "Output not kept";
+  }
 }
 
 /** A tool that returns a job as ended gives its ending to the turn that called it. */

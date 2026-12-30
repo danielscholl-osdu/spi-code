@@ -31,7 +31,11 @@ export function JobParts({ parts, dots = true }: { parts: readonly JobPart[]; do
     // biome-ignore lint/suspicious/noArrayIndexKey: a job's words are never reordered.
     <Fragment key={at}>
       {dots && joinsPart(parts, at) && " · "}
-      <span className={code && "job-code"} data-tone={tone}>
+      <span
+        className={code && "job-code"}
+        data-tone={tone}
+        data-lines={(code && text.includes("\n")) || undefined}
+      >
         {text}
       </span>
     </Fragment>

@@ -30,7 +30,7 @@ export function jobRoutes(jobs: () => SpiJobs): HostRoutes {
         id: request.id,
         kind: "response",
         type: "thread.jobs.result",
-        payload: { threadId, jobs: await jobs().list(threadId) },
+        payload: { threadId, jobs: jobs().list(threadId) },
       });
     },
     "thread.job.stop": async (request, send) => {
@@ -48,7 +48,7 @@ export function jobRoutes(jobs: () => SpiJobs): HostRoutes {
     "thread.job.log": async (request, send) => {
       if (request.type !== "thread.job.log") return;
       const { threadId, jobId, stream, offset = 0 } = request.payload;
-      const page = await jobs().log(threadId, jobId, stream, offset);
+      const page = jobs().log(threadId, jobId, stream, offset);
       send({
         version: PROTOCOL_VERSION,
         id: request.id,

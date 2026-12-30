@@ -33,6 +33,7 @@
 .now-detail > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .now-detail > .job-code { overflow: hidden; color: inherit; font-size: 12px; line-height: 1.6; text-overflow: ellipsis; white-space: nowrap; }
 .now-detail [data-tone="error"] { color: var(--error-text); }
+.now-detail > .job-gone { flex: none; margin-left: auto; }
 .now-open { flex: none; display: inline-flex; align-items: center; gap: 4px; margin-left: auto; color: var(--text); font-size: var(--text-xs); }
 .now-queued { display: flex; align-items: center; gap: 8px; margin-left: 40px; color: var(--text-muted); font-size: var(--text-xs); }
 .now-queued > svg { flex: none; }

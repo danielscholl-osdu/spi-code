@@ -9,7 +9,7 @@ import { clockTime } from "../time.js";
 import { JobMarkIcon, JobParts } from "./JobParts.js";
 import { jobKey, jobsStore } from "./jobs-store.js";
 import type { JobEntry, RowActions } from "./types.js";
-import { useJobs, useStopping, watchLine } from "./use-jobs.js";
+import { useEndedLog, useJobs, useStopping, watchLine } from "./use-jobs.js";
 
 export const jobClock = (at: number) => clockTime(at, { hint: false });
 
@@ -31,6 +31,7 @@ export function JobRow({
   const { jobs, lost } = useJobs(threadId);
   const listed = jobs?.find((job) => job.jobId === jobId);
   const stopping = useStopping(threadId, jobId);
+  const log = useEndedLog(threadId, jobId);
   useEffect(() => {
     if (!listed) jobsStore.getState().read(threadId);
   }, [threadId, listed]);
@@ -43,6 +44,7 @@ export function JobRow({
       clock: jobClock,
       stopping,
       lost,
+      log,
       unreported: isUnreported(job, working, now),
     });
   const live = view?.live ?? false;
@@ -55,7 +57,7 @@ export function JobRow({
       <div className="job-row">
         <span className="job-line">
           <span className="job-mark" />
-          <span className="job-words job-code">{["spi", ...row.argv].join(" ")}</span>
+          <span className="job-words job-code">{row.label ?? ["spi", ...row.argv].join(" ")}</span>
         </span>
       </div>
     );
@@ -68,7 +70,7 @@ export function JobRow({
       </span>
     </>
   );
-  const { opens } = view;
+  const { opens, gone } = view;
   return (
     // The timer inside a role=log list must not be read out.
     <div className="job-row" aria-live="off">
@@ -86,6 +88,7 @@ export function JobRow({
       ) : (
         <span className="job-line">
           {words}
+          {gone && <span className="job-gone">{gone}</span>}
           {opens && (
             <button
               type="button"

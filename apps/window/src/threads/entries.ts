@@ -539,7 +539,7 @@ export function threadEntries(
           ? blockedWords(call.name, started.kind, started.arguments)
           : stepWords(call.name, started.kind, started.arguments, event.result);
         const job =
-          call.name === "spi" && event.outcome === "completed"
+          (call.name === "shell" || call.name === "spi") && event.outcome === "completed"
             ? startedJob(started.arguments, event.result)
             : undefined;
         if (job) {

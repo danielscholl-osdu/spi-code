@@ -4,59 +4,86 @@
 import { randomUUID } from "node:crypto";
 import type { RuntimeEvents, TurnRequest } from "@spi-code/threads";
 import { z } from "zod";
-import { liveText } from "../exec/live-redactor.js";
 import { buildGatedTool } from "../tools/registry.js";
 import type { TurnToolOffer } from "../tools/spi-reads.js";
-import { JOB_STATUS, SPI } from "../tools/tool-names.js";
-import { spiArguments, spiPermission } from "./spi-arguments.js";
+import { JOB_STATUS, SHELL } from "../tools/tool-names.js";
 import type { SpiJobs } from "./spi-jobs.js";
 
-const spi = {
-  name: SPI,
+const shell = {
+  name: SHELL,
   tier: "Command",
-  description:
-    'Run the installed spi CLI on the operator\'s stack. Pass argv as separate strings, without spi itself. Use ["--help"] or ["<command>", "--help"] to learn the CLI. A long command returns a job ID.',
+  description: `Run a command in ${process.platform === "win32" ? "Windows PowerShell" : "bash"}, with the operator's sign-ins. No input. Only the end of long output is kept.`,
 } as const;
+
+const shellArguments = z.strictObject({
+  command: z
+    .string()
+    .refine((text) => text.trim() !== "", "Give a command.")
+    .refine((text) => !text.includes("\0"), "A command cannot contain NUL."),
+});
 
 const status = {
   name: JOB_STATUS,
   tier: "Read",
-  description:
-    "Read a job in this thread by ID, including its elapsed time, exit code and result when it ends.",
+  description: "Read a job by ID: state, exit code and result.",
 } as const;
 
-export type SpiApproval = (request: TurnRequest) => {
+export type CommandApproval = (request: TurnRequest) => {
   supervised: boolean;
   events: RuntimeEvents | undefined;
 };
 
-export function spiJobOffers(jobs: SpiJobs, approval: SpiApproval): TurnToolOffer[] {
+export function jobOffers(
+  jobs: SpiJobs,
+  approval: CommandApproval,
+  /** The thread's worktree, or its scratch folder when it has no branch. */
+  folder: (threadId: string) => Promise<string>,
+): TurnToolOffer[] {
+  /** Each thread's last call to have its place in the order. */
+  const placed = new Map<string, Promise<void>>();
   return [
     {
-      description: spi,
+      description: shell,
       bind: (request) =>
         buildGatedTool(
-          { name: SPI, tier: spi.tier, milestone: "M6" },
-          spiArguments,
-          ({ args }) => spiPermission(spiArguments.parse(args)),
-          async ({ argv }) => {
+          { name: SHELL, tier: shell.tier, milestone: "M6" },
+          shellArguments,
+          () => ({ allowed: true }),
+          async ({ command }) => {
             const { threadId, signal } = request;
             signal.throwIfAborted();
-            const running = jobs.runningCommand(threadId);
-            if (running) throw new Error(`This thread already has a running command (${running}).`);
-            const { supervised, events } = approval(request);
-            if (supervised) {
-              const approved = await events?.requestApproval({
-                approvalId: randomUUID(),
-                kind: "custom-tool",
-                detail: `run spi with arguments ${liveText(JSON.stringify(argv))}`,
-              });
-              if (!approved) throw new Error("The operator did not approve this spi call.");
+            const ahead = placed.get(threadId);
+            let place = () => {};
+            const mine = Promise.all([
+              ahead,
+              new Promise<void>((resolve) => {
+                place = resolve;
+              }),
+            ]).then(() => {
+              if (placed.get(threadId) === mine) placed.delete(threadId);
+            });
+            placed.set(threadId, mine);
+            try {
+              const cwd = await folder(threadId);
+              const { supervised, events } = approval(request);
+              if (supervised) {
+                const approved = await events?.requestApproval({
+                  approvalId: randomUUID(),
+                  kind: "custom-tool",
+                  detail: `run \`${command}\` in ${cwd}`,
+                  verbatim: true,
+                });
+                if (!approved) throw new Error("The operator did not approve this command.");
+              }
+              await ahead;
+              signal.throwIfAborted();
+              // Not awaited here: a started job already has its place, so the next call goes on.
+              return jobs.start(threadId, [command], { cwd, turn: signal });
+            } finally {
+              place();
             }
-            signal.throwIfAborted();
-            return jobs.start(threadId, argv);
           },
-          spi.description,
+          shell.description,
         ),
     },
     {
@@ -66,10 +93,10 @@ export function spiJobOffers(jobs: SpiJobs, approval: SpiApproval): TurnToolOffe
           { name: JOB_STATUS, tier: status.tier, milestone: "M6" },
           z.strictObject({ jobId: z.string().min(1) }),
           () => ({ allowed: true }),
-          ({ jobId }) => {
+          async ({ jobId }) => {
             signal.throwIfAborted();
             return (
-              jobs.ledger.get(threadId, jobId) ?? {
+              (await jobs.settle(threadId, jobId, signal)) ?? {
                 state: "unknown",
                 reason: "This thread has no job with that ID.",
               }

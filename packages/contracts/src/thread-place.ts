@@ -727,7 +727,7 @@ export function threadRail(facts: PlaceFacts, now: number): RailLine[] {
         tone: "fork",
         value: "Every fork",
         note: "no local code",
-        detail: "Reads the sweep. Writes go through approvals.",
+        detail: "Reads the sweep.",
         ...(facts.live ? { mark: here(facts, "Reading") } : {}),
       },
       ...writes,

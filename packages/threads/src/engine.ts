@@ -873,7 +873,11 @@ export class ThreadEngine<Tool> {
       const tools = await this.options.tools.offer(request, workspace);
       signal.throwIfAborted();
       const recovery = timeline.instructions();
-      const jobResults = jobs.length ? jobBrief(jobs) : undefined;
+      const results = jobs.map((job) => ({
+        ...job,
+        result: this.options.jobResult?.(threadId, job.id) ?? job.result,
+      }));
+      const jobResults = results.length ? jobBrief(results) : undefined;
       const instructions = [context.instructions, recovery, jobResults?.instructions]
         .filter(Boolean)
         .join("\n\n");
@@ -982,7 +986,7 @@ export class ThreadEngine<Tool> {
         const text = assistant.push(delta);
         if (text) this.record(id, [{ type: "assistant.delta", turnId, text }]);
       },
-      toolStarted: ({ callId: runtimeId, name, kind, arguments: args }) => {
+      toolStarted: ({ callId: runtimeId, name, kind, arguments: args, verbatim }) => {
         if (!live() || calls.has(runtimeId)) return;
         const candidate = safeId(runtimeId);
         const callId = turn.tools.some(({ start }) => start.callId === candidate)
@@ -994,7 +998,7 @@ export class ThreadEngine<Tool> {
           callId,
           name: this.redactor.text(name),
           kind,
-          arguments: this.redactor.value(args),
+          arguments: verbatim ? args : this.redactor.value(args),
         });
         calls.set(runtimeId, callId);
       },
@@ -1024,7 +1028,7 @@ export class ThreadEngine<Tool> {
         ]);
       },
       requestApproval: async (
-        { approvalId: runtimeId, kind, detail, path, diff, reason },
+        { approvalId: runtimeId, kind, detail, path, diff, reason, verbatim },
         decision,
         check,
       ) => {
@@ -1050,7 +1054,7 @@ export class ThreadEngine<Tool> {
           turnId,
           approvalId,
           kind: this.redactor.text(kind),
-          detail: this.redactor.text(detail),
+          detail: verbatim ? detail : this.redactor.text(detail),
           ...(redactedPath ? { path: redactedPath } : {}),
           ...(redactedDiff ? { diff: redactedDiff } : {}),
           ...(reason || refusal ? { reason: this.redactor.text(refusal ?? reason ?? "") } : {}),

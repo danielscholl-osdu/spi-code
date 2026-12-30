@@ -75,7 +75,7 @@ export function threadContext({
           ),
           ...(failure
             ? [
-                `SPI Code could not copy this repository's code: ${redactor.text(failure)}. This turn has no file, write or shell tools. Answer from the SPI tools and say the code was not read.`,
+                `SPI Code could not copy this repository's code: ${redactor.text(failure)}. There are no file tools. Answer without the code and say it was not read.`,
               ]
             : []),
         ].join("\n\n"),

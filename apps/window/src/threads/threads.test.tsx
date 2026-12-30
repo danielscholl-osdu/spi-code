@@ -1971,6 +1971,16 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
     },
   ]);
   expect(words()).toMatch(/^Ran spi reconcile --all · .+ · 0s · exit 0$/u);
+  await act(async () =>
+    host.reply("thread.job.log", "thread.job.log.result", {
+      threadId: "jobs",
+      jobId: "j1",
+      stream: "stdout",
+      text: "",
+      nextOffset: 0,
+      eof: true,
+    }),
+  );
   expect(all(".job-row button").map((button) => button.textContent)).toEqual(["Log"]);
   expect(block()).toEqual([]);
 });

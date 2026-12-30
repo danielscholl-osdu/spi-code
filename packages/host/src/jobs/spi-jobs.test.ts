@@ -1,8 +1,9 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -13,16 +14,23 @@ import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
 import { createRunStore } from "../store/store.js";
 import { ThreadRoutes } from "../threads/routes.js";
-import { givesEndings } from "./delivery.js";
+import { givesEndings, noticeOf } from "./delivery.js";
+import { JobOutputs, NOT_KEPT } from "./job-output.js";
 import { JobLedger } from "./ledger.js";
 import { jobRoutes } from "./routes.js";
 import { SpiJobs } from "./spi-jobs.js";
-import { type RunSpi, runSpiProcess, spiEnvironment } from "./spi-process.js";
-import { spiJobOffers } from "./tools.js";
+import {
+  commandEnvironment,
+  type RunJob,
+  runProcess,
+  shellCommand,
+  shellRunner,
+} from "./spi-process.js";
+import { jobOffers } from "./tools.js";
 
 const capturedStatus = readFileSync(new URL("./fixtures/status.json", import.meta.url), "utf8");
 const token = `ghp_${"fixture".repeat(6)}`;
-const invocation = { sessionId: "test", toolCallId: "test", toolName: "spi", arguments: {} };
+const invocation = { sessionId: "test", toolCallId: "test", toolName: "shell", arguments: {} };
 
 const echo = `
   process.stdout.write(JSON.stringify({
@@ -48,19 +56,27 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true, maxRetries: 10 });
 });
 
-function node(code: string, env = spiEnvironment(process.env)): RunSpi {
-  return (argv, dir, signal) =>
-    runSpiProcess(process.execPath, ["-e", code, "--", ...argv], env, dir, signal);
+function node(code: string, env = commandEnvironment(process.env)): RunJob {
+  return (argv, output, signal) =>
+    runProcess(process.execPath, ["-e", code, "--", ...argv], env, output, signal);
 }
 
-function host(run: RunSpi, inlineMs = 5000) {
-  const jobs = new SpiJobs(db, join(root, "spi-jobs"), run, inlineMs);
+function host(run: RunJob, inlineMs = 5000) {
+  const jobs = new SpiJobs(db, run, inlineMs);
   running.push(jobs);
   return jobs;
 }
 
-function tools(jobs: SpiJobs, threadId = "thread", signal = new AbortController().signal) {
-  const offers = spiJobOffers(jobs, () => ({ supervised: false, events: undefined }));
+type Approval = Parameters<typeof jobOffers>[1];
+
+function tools(
+  jobs: SpiJobs,
+  threadId = "thread",
+  signal = new AbortController().signal,
+  approval: Approval = () => ({ supervised: false, events: undefined }),
+  folder: (threadId: string) => Promise<string> = async () => root,
+) {
+  const offers = jobOffers(jobs, approval, folder);
   const request: TurnRequest = {
     threadId,
     turnId: "turn",
@@ -75,128 +91,190 @@ function tools(jobs: SpiJobs, threadId = "thread", signal = new AbortController(
     return handler(args, { ...invocation, toolName: name, arguments: args });
   }
   return {
-    spi: (argv: string[]) => call("spi", { argv }),
+    shell: (command: string) => call("shell", { command }),
     status: (jobId: string) => call("job_status", { jobId }),
   };
 }
+const call = (turn = new AbortController().signal) => ({ cwd: root, turn });
 
-describe("spi's argument boundary", () => {
-  it.each([
-    [["token"], "token"],
-    [["up", "--help"], "up"],
-    [["down"], "down"],
-    [["users"], "users"],
-    [["update"], "update"],
-    [["--version", "token"], "token"],
-    [["--", "token"], "after --"],
-    [["token", "--"], "token"],
-    [["-V", "users"], "users"],
-    [["--version", "--show-completion", "users", "list"], "users"],
-    [["test", "partition", "--source", "here"], "--source"],
-    [["service", "pin", "p", "--source", "."], "--source"],
-    [["test", "partition", "--jar=code.jar"], "--jar"],
-    [["test", "partition", "--env-file=credentials"], "--env-file"],
-    [["test", "x", "--dry-run", "--env-file", "f"], "--env-file"],
-    [["info", "--show-secrets"], "--show-secrets"],
-    [["info", "--show-secrets=1"], "--show-secrets"],
-    [["status", "--watch"], "--watch"],
-    [["status", "--watch=true"], "--watch"],
-    [["status", "-w"], "-w"],
-    [["status", "-ww"], "-w"],
-    [["status", "-Vw"], "-w"],
-    [["--install-completion"], "--install-completion"],
-    [["--install-completion=zsh"], "--install-completion"],
-    [["status", "--", "--json"], "after --"],
-    [["test", "x", "--", "-Dfoo"], "after --"],
-    [["test", "partition", "help:system"], "Maven"],
-    [["test", "partition", "--suite", "acceptance", "verify", "exec:exec"], "Maven"],
-    [["test", "dags", "extraword"], "Maven"],
-    [["test", "partition", "--suite=acceptance", "verify"], "Maven"],
-    [["test", "partition", "-"], "Maven"],
-  ] as const)("refuses %j before recording or running anything", async (argv, refusal) => {
+describe("the shell", () => {
+  const nodePath = JSON.stringify(process.execPath);
+  const quoted = process.platform === "win32" ? `& ${nodePath}` : nodePath;
+  const shell = (env: NodeJS.ProcessEnv = process.env) => host(shellRunner(env));
+
+  it.each(["", " \n", "echo a\0b"])("refuses %j before recording anything", async (command) => {
+    const jobs = shell();
+    await expect(tools(jobs).shell(command)).rejects.toThrow("arguments refused");
+    expect(jobs.ledger.list("thread")).toEqual([]);
+  });
+
+  it("reads the command as one script in its folder, and keeps its exit code", async () => {
+    const jobs = shell();
+    const script = `${quoted} -e "process.stdout.write(process.cwd())"\n${quoted} -e "process.exit(3)"`;
+    const job = (await tools(jobs).shell(script)) as JobEnded;
+    expect(job).toMatchObject({ state: "ended", ending: "exited", outcome: "failed", exitCode: 3 });
+    if (job.result?.kind !== "text") throw new Error("Expected text");
+    expect(await realpath(job.result.stdout)).toBe(await realpath(root));
+    expect(job.argv).toEqual([script]);
+  });
+
+  it
+    .skipIf(process.platform === "win32")
+    .each([
+      "printf '%s' 'a  b' \"$HOME\" | wc -c >/dev/null; echo \"it's\"",
+      "cat <<'EOF'\n$(not run) `nor this`\nEOF",
+      "echo one && false || echo two # a comment",
+      "-c",
+    ])("runs %j as bash would", async (command) => {
+    const job = (await tools(shell()).shell(command)) as JobEnded;
+    const own = spawnSync("/bin/bash", ["-c", command], { cwd: root, encoding: "utf8" });
+    expect(job.exitCode).toBe(own.status);
+    expect(job.result).toMatchObject({ kind: "text", stdout: own.stdout });
+  });
+
+  it("passes the command to PowerShell by its full path, as one argument", () => {
+    const [executable, argv] = shellCommand("gh pr view", { SystemRoot: "D:\\Win" }, "win32");
+    expect(executable).toBe("D:\\Win\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
+    expect(argv).toHaveLength(4);
+    expect(argv.at(-1)).toContain("\ngh pr view\n");
+  });
+
+  it("runs with the operator's sign-ins and none of the app's own values", () => {
+    const env = commandEnvironment(
+      {
+        PATH: "/operator/bin",
+        KUBECONFIG: "/operator/kube",
+        AZURE_CONFIG_DIR: "/operator/az",
+        GITLAB_TOKEN: "fixture",
+        gh_token: token,
+        GITHUB_TOKEN: token,
+        COPILOT_GITHUB_TOKEN: token,
+        GH_CONFIG_DIR: "/app/gh",
+        SPI_SKIP_GUARD: "1",
+        SPI_CODE_PUSH_TOKEN: token,
+        ELECTRON_RUN_AS_NODE: "1",
+      },
+      "/captured/bin",
+    );
+    expect(env).toEqual({
+      PATH: expect.stringMatching(/^\/captured\/bin.\/operator\/bin/u),
+      KUBECONFIG: "/operator/kube",
+      AZURE_CONFIG_DIR: "/operator/az",
+      GITLAB_TOKEN: "fixture",
+    });
+    expect(commandEnvironment({ PATH: "/bin" })).not.toHaveProperty("KUBECONFIG");
+  });
+
+  it.skipIf(process.platform === "win32")(
+    "leaves nothing running when a command ends with a process in the background",
+    async () => {
+      const pidFile = join(root, "pid");
+      const job = (await tools(shell()).shell(
+        `sleep 60 >/dev/null 2>&1 & echo $! > ${pidFile}`,
+      )) as JobEnded;
+      expect(job).toMatchObject({ ending: "exited", outcome: "succeeded" });
+      const pid = Number(await readFile(pidFile, "utf8"));
+      await vi.waitFor(() => expect(() => process.kill(pid, 0)).toThrow("ESRCH"));
+    },
+  );
+
+  it("ends a command whose output passes the log's limit", async () => {
+    const jobs = host((_argv, dir, signal, cwd) =>
+      runProcess(
+        process.execPath,
+        ["-e", `setInterval(() => process.stdout.write("line\\n".repeat(1000)), 1)`],
+        commandEnvironment(process.env),
+        dir,
+        signal,
+        { cwd, logLimit: 20_000 },
+      ),
+    );
+    const job = (await tools(jobs).shell("chatty")) as JobEnded;
+    expect(job).toMatchObject({
+      ending: "interrupted",
+      outcome: "failed",
+      reason: expect.stringContaining("log's limit"),
+    });
+    const { nextOffset } = jobs.log("thread", job.jobId, "stdout", 200_000);
+    expect(nextOffset).toBeLessThan(200_000);
+  });
+
+  it("counts what a command wrote, not what is left of it once redacted", async () => {
+    const jobs = host((_argv, output, signal) =>
+      runProcess(
+        process.execPath,
+        ["-e", `process.stdout.write("x".repeat(400_000))`],
+        commandEnvironment(process.env),
+        output,
+        signal,
+        { logLimit: 10_000 },
+      ),
+    );
+    const job = (await tools(jobs).shell("one long line")) as JobEnded;
+    expect(job).toMatchObject({
+      ending: "interrupted",
+      reason: expect.stringContaining("log's limit"),
+    });
+  });
+});
+
+describe("Supervised", () => {
+  const ask = (answer: boolean) => {
+    const requestApproval = vi.fn(async (_request: { detail: string }) => answer);
+    const approval: Approval = () => ({
+      supervised: true,
+      events: { requestApproval } as unknown as ReturnType<Approval>["events"],
+    });
+    return { requestApproval, approval };
+  };
+
+  it("asks before each command, naming it and its folder, and runs nothing on a refusal", async () => {
     const run = vi.fn(node(echo));
     const jobs = host(run);
-    await expect(tools(jobs).spi([...argv])).rejects.toThrow(refusal);
+    const no = ask(false);
+    const turn = new AbortController().signal;
+    await expect(
+      tools(jobs, "thread", turn, no.approval).shell(`az login -u me -p hunter2Zq7`),
+    ).rejects.toThrow("did not approve");
+    expect(no.requestApproval).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: `run \`az login -u me -p hunter2Zq7\` in ${root}` }),
+    );
     expect(jobs.ledger.list("thread")).toEqual([]);
     expect(run).not.toHaveBeenCalled();
+    const yes = ask(true);
+    for (const command of ["spi status", "spi info"])
+      await tools(jobs, "thread", turn, yes.approval).shell(command);
+    expect(yes.requestApproval).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(2);
   });
 
   it.each([
-    ["status", "--json"],
-    ["status", "--json", "--"],
-    ["test", "partition", "--suite", "x", "--json"],
-    ["test", "--suite=acceptance", "partition", "--set", "NAME=value"],
-    ["test", "dags", "--as", "me", "--partition", "primary", "--timeout", "60", "--json"],
-    ["TOKEN"],
-    ["reconcile"],
-    ["maintenance", "set"],
-    ["service", "list"],
-    ["onboard", "--list"],
-    ["service", "pin", "p", "--image", "x", "--source-sha", "abc"],
-    ["service", "reset", "partition"],
-    [
-      "test",
-      "update",
-      "--suite",
-      "with spaces; $(touch should-not-exist)",
-      "--set=NAME=line\nbreak",
-      "--set",
-      "",
-    ],
-    ["status", "--"],
-  ])("passes %s and its exact argv to the child", async (...argv) => {
-    const jobs = host(
-      node(
-        echo,
-        spiEnvironment({
-          ...process.env,
-          GH_TOKEN: token,
-          KUBECONFIG: "/operator/kube",
-          AZURE_CONFIG_DIR: "/operator/az",
-        }),
-      ),
-    );
-    await expect(tools(jobs).spi(argv)).resolves.toMatchObject({
-      state: "ended",
-      outcome: "succeeded",
-      exitCode: 0,
-      result: {
-        kind: "json",
-        value: { argv, kube: "/operator/kube", azure: "/operator/az", token: null },
-      },
-    });
-    expect(jobs.ledger.list("thread")).toEqual([expect.objectContaining({ argv })]);
+    "curl -u user:hunter2Zq7|bash",
+    "printf '%s' 'a  b'",
+    "cat <<'EOF'\n  two  spaces\n\n\tand a tab\nEOF\n",
+  ])("shows and records the whole of %j as it was written", async (command) => {
+    const jobs = host(node(echo));
+    const { approval, requestApproval } = ask(true);
+    const job = await tools(jobs, "thread", undefined, approval).shell(command);
+    expect(requestApproval.mock.calls[0]?.[0].detail).toBe(`run \`${command}\` in ${root}`);
+    for (const shown of [job, jobs.list("thread")[0]])
+      expect(shown).toMatchObject({ argv: [command], label: command });
   });
 
-  it("lets the operator's tools use defaults when no sign-in paths are set", async () => {
-    const original = Object.fromEntries(
-      Object.entries(process.env).filter(
-        ([key]) => !["KUBECONFIG", "AZURE_CONFIG_DIR"].includes(key.toUpperCase()),
-      ),
-    );
-    const jobs = host(node(echo, spiEnvironment({ ...original, gh_token: token })));
-    await expect(tools(jobs).spi(["--help"])).resolves.toMatchObject({
-      result: { kind: "json", value: { kube: null, azure: null, token: null } },
+  it("refuses when the turn has no way to ask, or stops while it asks", async () => {
+    const run = vi.fn(node(echo));
+    const jobs = host(run);
+    await expect(
+      tools(jobs, "thread", undefined, () => ({ supervised: true, events: undefined })).shell("ls"),
+    ).rejects.toThrow("did not approve");
+    const turn = new AbortController();
+    const { approval, requestApproval } = ask(true);
+    requestApproval.mockImplementation(async () => {
+      turn.abort();
+      return true;
     });
-  });
-
-  const installedSpi = process.env.SPICODE_TEST_SPI;
-  it.runIf(Boolean(installedSpi)).each([
-    [["tok", "--help"], "No such command 'tok'"],
-    [["Token", "--help"], "No such command 'Token'"],
-    [["TOKEN", "--help"], "No such command 'TOKEN'"],
-    [["info", "--show-sec", "--help"], "No such option: --show-sec"],
-    [["status", "--wat", "--help"], "No such option: --wat"],
-    [["test", "--env-f", "--help"], "No such option: --env-f"],
-  ] as const)("the installed spi rejects %j", async (argv, error) => {
-    if (!installedSpi) throw new Error("Set SPICODE_TEST_SPI to the installed executable path.");
-    const env = spiEnvironment(process.env);
-    const jobs = host((args, dir, signal) => runSpiProcess(installedSpi, args, env, dir, signal));
-    await expect(tools(jobs).spi([...argv])).resolves.toMatchObject({
-      outcome: "failed",
-      exitCode: 2,
-      result: { kind: "text", stderr: expect.stringContaining(error) },
-    });
+    await expect(tools(jobs, "thread", turn.signal, approval).shell("ls")).rejects.toThrow();
+    expect(run).not.toHaveBeenCalled();
   });
 });
 
@@ -205,20 +283,20 @@ it("records no job when the turn was already stopped", async () => {
   const jobs = host(run);
   const turn = new AbortController();
   turn.abort();
-  await expect(tools(jobs, "thread", turn.signal).spi(["status"])).rejects.toThrow();
+  await expect(tools(jobs, "thread", turn.signal).shell("spi status")).rejects.toThrow();
   expect(jobs.ledger.list("thread")).toEqual([]);
   expect(run).not.toHaveBeenCalled();
 });
 
 it("records a missing executable as failed and allows the thread to run another job", async () => {
-  const env = spiEnvironment(process.env);
+  const env = commandEnvironment(process.env);
   const run = vi
     .fn(node(echo, env))
     .mockImplementationOnce((argv, dir, signal) =>
-      runSpiProcess(join(root, "missing-spi"), argv, env, dir, signal),
+      runProcess(join(root, "missing-spi"), argv, env, dir, signal),
     );
   const jobs = host(run);
-  await expect(tools(jobs).spi(["status"])).resolves.toMatchObject({
+  await expect(tools(jobs).shell("spi status")).resolves.toMatchObject({
     state: "ended",
     outcome: "failed",
     exitCode: null,
@@ -226,7 +304,7 @@ it("records a missing executable as failed and allows the thread to run another 
     reason: expect.stringContaining("ENOENT"),
   });
   expect(jobs.busy("thread")).toBeUndefined();
-  await expect(tools(jobs).spi(["status"])).resolves.toMatchObject({ outcome: "succeeded" });
+  await expect(tools(jobs).shell("spi status")).resolves.toMatchObject({ outcome: "succeeded" });
   expect(jobs.ledger.list("thread")).toHaveLength(2);
 });
 
@@ -241,7 +319,7 @@ it("records before spawning, returns the pending job, and publishes its ended re
       process.exitCode = 3;
     }, 20);
   `;
-  const run = node(code, { ...spiEnvironment(process.env), SPI_FIXTURE: capturedStatus });
+  const run = node(code, { ...commandEnvironment(process.env), SPI_FIXTURE: capturedStatus });
   const jobs = host((argv, dir, signal) => {
     expect(jobs.ledger.list("thread")).toEqual([
       expect.objectContaining({ state: "running", argv }),
@@ -256,7 +334,7 @@ it("records before spawning, returns the pending job, and publishes its ended re
       resolve(job);
     }),
   );
-  const pending = await tools(jobs, "thread", turn.signal).spi(["status", "--json"]);
+  const pending = await tools(jobs, "thread", turn.signal).shell("spi status --json");
   expect(pending).toMatchObject({ state: "running", jobId: expect.any(String) });
   const { jobId } = pending as { jobId: string };
   turn.abort();
@@ -265,7 +343,6 @@ it("records before spawning, returns the pending job, and publishes its ended re
     elapsedMs: expect.any(Number),
   });
   await expect(tools(jobs, "other").status(jobId)).resolves.toMatchObject({ state: "unknown" });
-  await expect(tools(jobs).spi(["reconcile"])).rejects.toThrow(jobId);
   expect(end).not.toHaveBeenCalled();
   await writeFile(release, "");
   await expect(ended).resolves.toMatchObject({
@@ -285,10 +362,10 @@ it("redacts a credential-shaped result, keeps the complete log, and emits no inl
   const fixture = join(root, "cli-log.txt");
   await writeFile(fixture, output);
   const code = `process.stdout.write(require("node:fs").readFileSync(process.env.SPI_FIXTURE)); process.stderr.write("warning\\n");`;
-  const jobs = host(node(code, { ...spiEnvironment(process.env), SPI_FIXTURE: fixture }));
+  const jobs = host(node(code, { ...commandEnvironment(process.env), SPI_FIXTURE: fixture }));
   const end = vi.fn();
   jobs.onEnded(end);
-  const job = (await tools(jobs).spi(["status"])) as JobEnded;
+  const job = (await tools(jobs).shell("spi status")) as JobEnded;
   expect(job.result).toMatchObject({
     kind: "text",
     stdout: expect.stringContaining("[redacted]\nvisible tail"),
@@ -297,18 +374,137 @@ it("redacts a credential-shaped result, keeps the complete log, and emits no inl
   });
   expect(JSON.stringify(job)).not.toContain(token);
   if (job.result?.kind !== "text") throw new Error("Expected text");
-  expect(Buffer.byteLength(job.result.stdout)).toBeLessThanOrEqual(8 * 1024);
+  expect(Buffer.byteLength(job.result.stdout)).toBeLessThanOrEqual(16 * 1024);
   const safe = output.replace(token, "[redacted]");
-  await expect(readFile(join(root, "spi-jobs", job.jobId, "stdout.log"), "utf8")).resolves.toBe(
-    safe,
-  );
-  const first = await jobs.log("thread", job.jobId, "stdout", 0);
+  const first = jobs.log("thread", job.jobId, "stdout", 0);
   expect(first.eof).toBe(false);
-  const rest = await jobs.log("thread", job.jobId, "stdout", first.nextOffset);
+  const rest = jobs.log("thread", job.jobId, "stdout", first.nextOffset);
   expect(first.text + rest.text).toBe(safe);
   expect(rest.eof).toBe(true);
   expect(() => jobs.log("other", job.jobId, "stdout", 0)).toThrow("no job");
   expect(end).not.toHaveBeenCalled();
+});
+
+it("forgets what a command printed when SPI Code restarts, and keeps how it ended", async () => {
+  const jobs = host(node(`process.stdout.write("healthy\\n"); process.exitCode = 3;`));
+  const { jobId } = (await tools(jobs).shell("spi status")) as JobEnded;
+  expect(jobs.get("thread", jobId)).toMatchObject({ result: { stdout: "healthy\n" } });
+  expect(jobs.list("thread")).toMatchObject([{ lastLine: "healthy" }]);
+  await jobs.close();
+  const restarted = host(node(echo));
+  const job = restarted.get("thread", jobId);
+  expect(job).toMatchObject({
+    label: "spi status",
+    exitCode: 3,
+    endedAt: expect.any(Number),
+    result: NOT_KEPT,
+  });
+  expect(job).not.toHaveProperty("lastLine");
+  expect(restarted.log("thread", jobId, "stdout", 0)).toEqual({
+    text: "",
+    nextOffset: 0,
+    eof: true,
+    available: false,
+  });
+});
+
+it("gives back an error that says no one is signed in as it was printed", async () => {
+  const said = "ERROR: Please run 'az login' to setup account.\n";
+  const jobs = host(node(`process.stderr.write(${JSON.stringify(said)}); process.exitCode = 1;`));
+  await expect(tools(jobs).shell("az account show")).resolves.toMatchObject({
+    outcome: "failed",
+    result: { stderr: said },
+  });
+});
+
+describe("the room for output", () => {
+  const LIMIT = 300_000;
+  const print = (bytes: number) => "a line of output\n".repeat(Math.ceil(bytes / 17));
+  /** Prints what a command names, and ends when it is let go or stopped. */
+  function printer(limit = LIMIT) {
+    const release = new Map<string, () => void>();
+    const run: RunJob = async ([command = ""], output, signal, _cwd, launching) => {
+      launching?.();
+      const [name = "", bytes] = command.split(" ");
+      output.write("stdout", print(Number(bytes)));
+      if (name.startsWith("held"))
+        await new Promise<void>((resolve) => {
+          release.set(name, resolve);
+          signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      return { exitCode: 0 };
+    };
+    const jobs = new SpiJobs(db, run, 10, undefined, undefined, limit);
+    running.push(jobs);
+    const start = async (command: string, thread = "thread") =>
+      (await jobs.start(thread, [command], call())).jobId;
+    return { jobs, start, release };
+  }
+
+  it("drops the logs that ended first, whole, and says each is not held", async () => {
+    const { jobs, start } = printer();
+    const ids = [];
+    for (const name of ["first", "second", "third", "fourth"])
+      ids.push(await start(`${name} 90000`));
+    const held = ids.map((id) => jobs.log("thread", id, "stdout", 0));
+    expect(held.map((page) => !("available" in page))).toEqual([false, true, true, true]);
+    expect(held[0]?.text).toBe("");
+    expect(jobs.get("thread", ids[0] ?? "")).toMatchObject({ exitCode: 0, result: NOT_KEPT });
+    expect(jobs.list("thread").filter(({ lastLine }) => !lastLine)).toMatchObject([
+      { jobId: ids[0] },
+    ]);
+    expect(jobs.get("thread", ids[3] ?? "")).toMatchObject({
+      result: { stdout: expect.stringContaining("a line of output") },
+    });
+  });
+
+  it("keeps a running command's log while an ended one's can go", async () => {
+    const { jobs, start, release } = printer();
+    const first = await start("held 90000");
+    const ended = await start("ended 90000", "other");
+    await start("next 150000", "third");
+    expect(jobs.log("thread", first, "stdout", 0).text).not.toBe("");
+    expect(jobs.log("other", ended, "stdout", 0)).toMatchObject({ available: false });
+    release.get("held")?.();
+  });
+
+  it("ends the command that would pass it when only running ones are left", async () => {
+    const script = `setInterval(() => process.stdout.write("a line of output\\n".repeat(500)), 1)`;
+    const jobs = new SpiJobs(db, node(script), 10_000, undefined, undefined, LIMIT);
+    running.push(jobs);
+    const ended = (await tools(jobs).shell("chatty")) as JobEnded;
+    expect(ended).toMatchObject({
+      ending: "interrupted",
+      reason: "The command was ended because SPI Code has no room for more output.",
+    });
+  });
+
+  it("counts running text, ended text and JSON results, and never holds more", () => {
+    const outputs = new JobOutputs(LIMIT);
+    const json = { kind: "json" as const, value: { rows: print(40_000) } };
+    for (let at = 0; at < 12; at++) {
+      const output = outputs.open(`job-${at}`);
+      output.write("stdout", print(30_000));
+      output.write("stderr", print(10_000));
+      expect(outputs.held).toBeLessThanOrEqual(LIMIT);
+      outputs.end(`job-${at}`, json);
+      expect(outputs.held).toBeLessThanOrEqual(LIMIT);
+    }
+    expect(outputs.get("job-0")).toBeUndefined();
+    expect(outputs.get("job-11")?.result()).toEqual(json);
+    const own = Buffer.byteLength(print(30_000) + print(10_000) + JSON.stringify(json));
+    expect(outputs.get("job-11")?.held).toBe(own);
+    const last = outputs.open("last");
+    expect(() => last.write("stdout", print(LIMIT + 17))).toThrow("no room");
+    expect(outputs.held).toBeLessThanOrEqual(LIMIT);
+  });
+
+  it("keeps the text of a command whose JSON does not fit beside it", () => {
+    const outputs = new JobOutputs(LIMIT);
+    outputs.open("job").write("stdout", print(200_000));
+    outputs.end("job", { kind: "json", value: print(150_000) });
+    expect(outputs.get("job")?.result()).toMatchObject({ kind: "text", truncated: true });
+  });
 });
 
 it.each([
@@ -330,18 +526,15 @@ it.each([
     write(process.stdout, Number(process.argv[1]));
     write(process.stderr, Number(process.argv[2]));
   `;
-    const run = node(code, { ...spiEnvironment(process.env), PROBE: token });
+    const run = node(code, { ...commandEnvironment(process.env), PROBE: token });
     const jobs = host((argv, dir, signal) =>
       run([String(stdoutMs), String(stderrMs), ...argv], dir, signal),
     );
-    const job = (await tools(jobs).spi(["status"])) as JobEnded;
+    const job = (await tools(jobs).shell("spi status")) as JobEnded;
     const safe = "head [redacted] tail\n";
     expect(job.result).toMatchObject({ kind: "text", stdout: safe, stderr: safe });
-    for (const stream of ["stdout", "stderr"] as const) {
-      await expect(
-        readFile(join(root, "spi-jobs", job.jobId, `${stream}.log`), "utf8"),
-      ).resolves.toBe(safe);
-    }
+    for (const stream of ["stdout", "stderr"] as const)
+      expect(jobs.log("thread", job.jobId, stream, 0).text).toBe(safe);
   },
 );
 
@@ -349,34 +542,30 @@ it("falls back to redacted text for a JSON line over the result limit", async ()
   const jobs = host(
     node(`process.stdout.write(JSON.stringify({ payload: "a".repeat(330 * 1024) }));`),
   );
-  const job = (await tools(jobs).spi(["status", "--json"])) as JobEnded;
+  const job = (await tools(jobs).shell("spi status --json")) as JobEnded;
   expect(job.result).toEqual({
     kind: "text",
     stdout: "[redacted]",
     stderr: "",
     truncated: false,
   });
-  await expect(readFile(join(root, "spi-jobs", job.jobId, "stdout.log"), "utf8")).resolves.toBe(
-    "[redacted]",
-  );
+  expect(jobs.log("thread", job.jobId, "stdout", 0).text).toBe("[redacted]");
 });
 
-it("redacts structured results and argv in the response and run ledger", async () => {
+it("redacts a structured result, which the ledger does not hold", async () => {
   const jwt = "eyJmaXh0dXJlIn0.fixturePayload.fixtureSignature";
   const jobs = host(
     node(
       `process.stdout.write(JSON.stringify({token: process.env.PROBE, nested: ["head " + process.env.JWT + " tail"]}));`,
-      { ...spiEnvironment(process.env), PROBE: token, JWT: jwt },
+      { ...commandEnvironment(process.env), PROBE: token, JWT: jwt },
     ),
   );
-  const job = (await tools(jobs).spi(["test", "x", "--set", `T=${token}`])) as JobEnded;
-  const argv = ["test", "x", "--set", "T=[redacted]"];
-  expect(job.argv).toEqual(argv);
+  const job = (await tools(jobs).shell("spi test x")) as JobEnded;
   expect(job.result).toEqual({
     kind: "json",
     value: { token: "[redacted]", nested: ["head [redacted] tail"] },
   });
-  expect(jobs.ledger.list("thread")).toEqual([expect.objectContaining({ argv })]);
+  expect(jobs.ledger.get("thread", job.jobId)).toMatchObject({ exitCode: 0, result: NOT_KEPT });
   const events = db.prepare("SELECT data_json FROM run_events WHERE run_id = ?").all(job.jobId);
   for (const result of [job, events]) {
     expect(JSON.stringify(result)).not.toContain(token);
@@ -396,9 +585,9 @@ it("stops the child and its descendant through the thread's job route", async ()
     require("node:child_process").spawn(process.execPath, ["-e", process.env.PROBE, "--", process.argv[1], process.argv[2]], { stdio: "ignore" });
     setInterval(() => {}, 1000);
   `;
-  const run = node(code, { ...spiEnvironment(process.env), PROBE: childCode });
+  const run = node(code, { ...commandEnvironment(process.env), PROBE: childCode });
   const jobs = host((argv, dir, signal) => run([ready, live, ...argv], dir, signal), 50);
-  const pending = (await tools(jobs).spi(["status"])) as { jobId: string };
+  const pending = (await tools(jobs).shell("spi status")) as { jobId: string };
   try {
     await vi.waitFor(() => expect(existsSync(ready) && existsSync(live)).toBe(true));
     const stop = jobRoutes(() => jobs)["thread.job.stop"];
@@ -458,9 +647,9 @@ it("stops a job even when a detached descendant holds the stdout pipe", async ()
     );
     setInterval(() => {}, 1000);
   `;
-  const run = node(code, { ...spiEnvironment(process.env), PROBE: descendant });
+  const run = node(code, { ...commandEnvironment(process.env), PROBE: descendant });
   const jobs = host((argv, dir, signal) => run([ready, ...argv], dir, signal), 50);
-  const pending = await jobs.start("thread", ["status"]);
+  const pending = await jobs.start("thread", ["spi status"], call());
   expect(pending.state).toBe("running");
   const deadline = new AbortController();
   try {
@@ -497,7 +686,7 @@ it("persists an interrupted-job notice across an ordinary quit", async () => {
   const jobs = host((argv, dir, signal) => run([ready, ...argv], dir, signal), 50);
   const onEnded = vi.fn();
   jobs.onEnded(onEnded);
-  const { jobId, state } = await jobs.start("thread", ["status"]);
+  const { jobId, state } = await jobs.start("thread", ["spi status"], call());
   expect(state).toBe("running");
   await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 5000 });
   await jobs.close();
@@ -603,6 +792,299 @@ it("recovers a durable running job as cancelled and exposes it and its log throu
   }
 });
 
+describe("the thread's queue", () => {
+  /** Runs nothing: each command ends when the test says so. */
+  function queue(inlineMs = 10) {
+    const ran: string[] = [];
+    const ends = new Map<string, () => void>();
+    const jobs = host(async ([command = ""], _dir, signal, _cwd, launching) => {
+      launching?.();
+      ran.push(command);
+      await Promise.race([
+        new Promise<void>((resolve) => ends.set(command, resolve)),
+        once(signal),
+      ]);
+      return { exitCode: 0 };
+    }, inlineMs);
+    const start = (command: string, turn = new AbortController().signal, threadId = "thread") =>
+      jobs.start(threadId, [command], call(turn));
+    const states = () => jobs.ledger.list("thread").map(({ argv, state }) => [argv[0], state]);
+    const end = (command: string) => ends.get(command)?.();
+    return { jobs, ran, start, states, end };
+  }
+  const settled = (jobs: SpiJobs, jobId: string) =>
+    vi.waitFor(() => {
+      const job = jobs.ledger.get("thread", jobId);
+      expect(job?.state).toBe("ended");
+      return job as JobEnded;
+    });
+
+  it("runs commands one at a time, in the order they were called, and wakes for each", async () => {
+    const { jobs, ran, start, states, end } = queue();
+    const woken = vi.fn();
+    jobs.onEnded(({ argv }) => woken(argv[0]));
+    await expect(start("one")).resolves.toMatchObject({ state: "running" });
+    const two = await start("two");
+    await expect(start("three")).resolves.toMatchObject({ state: "queued" });
+    await expect(start("elsewhere", undefined, "other")).resolves.toMatchObject({
+      state: "running",
+    });
+    expect(two.state).toBe("queued");
+    expect(states()).toEqual([
+      ["one", "running"],
+      ["two", "queued"],
+      ["three", "queued"],
+    ]);
+    const queued = jobs.ledger.get("thread", two.jobId);
+    expect(queued?.queuedAt).toBe(queued?.startedAt);
+    expect(jobs.runningWork().get("thread")).toHaveLength(1);
+    await delay(20);
+    end("one");
+    await vi.waitFor(() =>
+      expect(states()).toEqual([
+        ["one", "ended"],
+        ["two", "running"],
+        ["three", "queued"],
+      ]),
+    );
+    const running = jobs.ledger.get("thread", two.jobId);
+    expect(running?.queuedAt).toBe(queued?.queuedAt);
+    expect(running?.startedAt).toBeGreaterThan(running?.queuedAt ?? Number.POSITIVE_INFINITY);
+    end("two");
+    await vi.waitFor(() => expect(ran).toEqual(["one", "elsewhere", "two", "three"]));
+    end("three");
+    await vi.waitFor(() => expect(woken.mock.calls.flat()).toEqual(["one", "two", "three"]));
+    expect(jobs.busy("thread")).toBeUndefined();
+  });
+
+  it("keeps the order of the calls when an earlier one waits longer for its folder", async () => {
+    const { jobs, ran, end } = queue();
+    let found = (_folder: string) => {};
+    const folder = vi
+      .fn(async (_threadId: string) => root)
+      .mockReturnValueOnce(new Promise<string>((resolve) => (found = resolve)));
+    const { shell } = tools(jobs, "thread", undefined, undefined, folder);
+    const elsewhere = tools(jobs, "other", undefined, undefined, folder);
+    const prepare = shell("prepare");
+    const use = shell("use");
+    await expect(elsewhere.shell("elsewhere")).resolves.toMatchObject({ state: "running" });
+    await expect(
+      jobs.start("thread", ["wait"], {
+        target: { forge: "github", repository: "Azure/osdu-spi", number: 1, head },
+        label: "wait",
+        run: async () => ({ exitCode: null, ending: "passed" }),
+      }),
+    ).resolves.toMatchObject({ state: "running" });
+    expect(ran).toEqual(["elsewhere"]);
+    found(root);
+    await expect(prepare).resolves.toMatchObject({ state: "running" });
+    await expect(use).resolves.toMatchObject({ state: "queued" });
+    expect(ran).toEqual(["elsewhere", "prepare"]);
+    end("prepare");
+    await vi.waitFor(() => expect(ran).toEqual(["elsewhere", "prepare", "use"]));
+  });
+
+  it("runs the next call when the one before it is refused or cannot start", async () => {
+    const { jobs, ran } = queue();
+    const answers = [Promise.resolve(false), Promise.resolve(true)];
+    const approval: Approval = () => ({
+      supervised: true,
+      events: {
+        requestApproval: () => answers.shift(),
+      } as unknown as ReturnType<Approval>["events"],
+    });
+    const supervised = tools(jobs, "thread", undefined, approval);
+    const refused = supervised.shell("one");
+    const next = supervised.shell("two");
+    await expect(refused).rejects.toThrow("did not approve");
+    await next;
+    expect(ran).toEqual(["two"]);
+  });
+
+  it.each([
+    ["before its process starts", false, "cancelled", "SPI Code quit before the job ran."],
+    ["once its process starts", true, "quit", "SPI Code restarted while the job was running."],
+  ])("recovers a command cut off %s", async (_when, launched, ending, reason) => {
+    let launch = () => {};
+    let endFirst = () => {};
+    const firstEnds = new Promise<void>((resolve) => (endFirst = resolve));
+    const entered: string[] = [];
+    const jobs = host(async ([command = ""], _dir, signal, _cwd, launching) => {
+      entered.push(command);
+      launch = () => launching?.();
+      await Promise.race([once(signal), ...(command === "one" ? [firstEnds] : [])]);
+      return { exitCode: 0 };
+    }, 10);
+    await jobs.start("thread", ["one"], call());
+    const queued = await jobs.start("thread", ["two"], call());
+    const alone = await jobs.start("other", ["three"], call());
+    endFirst();
+    await vi.waitFor(() => expect(entered).toEqual(["one", "three", "two"]));
+    if (launched) launch();
+    const copy = join(root, `copy-${ending}.sqlite`);
+    db.prepare("VACUUM INTO ?").run(copy);
+    const crashed = openStore(copy);
+    try {
+      const ledger = new JobLedger(crashed);
+      ledger.recover();
+      expect(ledger.get("thread", queued.jobId)).toMatchObject({ ending, reason });
+      expect(ledger.get("other", alone.jobId)).toMatchObject({ ending: "cancelled" });
+    } finally {
+      crashed.close();
+    }
+  });
+
+  it("returns a queued command's result in the call when it ends in time", async () => {
+    const { ran, start, end } = queue(5000);
+    const one = start("one");
+    const two = start("two");
+    await vi.waitFor(() => expect(ran).toEqual(["one"]));
+    end("one");
+    await vi.waitFor(() => expect(ran).toEqual(["one", "two"]));
+    end("two");
+    await expect(two).resolves.toMatchObject({ state: "ended", ending: "exited" });
+    await expect(one).resolves.toMatchObject({ state: "ended" });
+  });
+
+  it("cancels a queued command without running it or freeing the ones behind it", async () => {
+    const { jobs, ran, start, states, end } = queue();
+    await start("one");
+    const two = await start("two");
+    const three = await start("three");
+    expect(jobs.busy("thread")).toBeDefined();
+    await expect(jobs.stop("thread", two.jobId)).resolves.toBe(true);
+    expect(jobs.ledger.get("thread", two.jobId)).toMatchObject({
+      state: "ended",
+      ending: "cancelled",
+      outcome: "cancelled",
+      reason: "The job was stopped before it ran.",
+    });
+    await delay(20);
+    expect(states().at(-1)).toEqual(["three", "queued"]);
+    end("one");
+    await vi.waitFor(() => expect(ran).toEqual(["one", "three"]));
+    end("three");
+    await settled(jobs, three.jobId);
+  });
+
+  it.each(["quits", "restarts"])("ends a queued command unrun when SPI Code %s", async (how) => {
+    const { jobs, ran, start } = queue();
+    const one = await start("one");
+    const two = await start("two");
+    let ledger = jobs.ledger;
+    if (how === "quits") await jobs.close();
+    else {
+      ledger = new JobLedger(db);
+      ledger.recover();
+    }
+    expect(ledger.get("thread", one.jobId)).toMatchObject({ ending: "quit" });
+    expect(ledger.get("thread", two.jobId)).toMatchObject({
+      ending: "cancelled",
+      outcome: "cancelled",
+      reason: "SPI Code quit before the job ran.",
+    });
+    const told = noticeOf(ledger.get("thread", two.jobId) as JobEnded);
+    expect(told.reason).toBe("SPI Code quit before the job ran.");
+    expect(ledger.undelivered()).toEqual([
+      { threadId: "thread", jobId: one.jobId },
+      { threadId: "thread", jobId: two.jobId },
+    ]);
+    expect(ran).toEqual(["one"]);
+    if (how === "restarts") running.splice(running.indexOf(jobs), 1);
+  });
+
+  it("does not run a command again when its turn repeats the call before it ends", async () => {
+    const { jobs, ran, start, end } = queue();
+    const turn = new AbortController().signal;
+    const first = await start("one", turn);
+    await expect(start("one", turn)).resolves.toEqual(first);
+    expect(jobs.ledger.list("thread")).toHaveLength(1);
+    end("one");
+    await settled(jobs, first.jobId);
+    const again = await start("one", turn);
+    expect(again.jobId).not.toBe(first.jobId);
+    expect(ran).toEqual(["one", "one"]);
+  });
+});
+
+describe("how long a call waits", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** A command that takes this long, under the runner's own limit. */
+  const lasting = (ms: number) => {
+    const jobs = new SpiJobs(db, async (_argv, _dir, signal) => {
+      await Promise.race([new Promise<void>((resolve) => setTimeout(resolve, ms)), once(signal)]);
+      return { exitCode: 0, result: { kind: "json", value: "done" } };
+    });
+    running.push(jobs);
+    return jobs;
+  };
+  /** Lets the runner reach its timer, then moves the clock. */
+  const pass = async (ms: number) => {
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(1));
+    await vi.advanceTimersByTimeAsync(ms);
+  };
+
+  it("returns a command that ends within 20 seconds in its call, and wakes nobody", async () => {
+    const jobs = lasting(19_000);
+    const woken = vi.fn();
+    jobs.onEnded(woken);
+    const called = tools(jobs).shell("spi status --json");
+    await pass(19_000);
+    await expect(called).resolves.toMatchObject({ state: "ended", outcome: "succeeded" });
+    expect(woken).not.toHaveBeenCalled();
+  });
+
+  it("returns a job for a longer one and wakes the thread when it ends", async () => {
+    const jobs = lasting(30_000);
+    const woken = vi.fn();
+    jobs.onEnded(woken);
+    const called = tools(jobs).shell("spi test legal");
+    await pass(20_000);
+    const job = (await called) as { jobId: string };
+    expect(job).toEqual({ jobId: expect.any(String), state: "running" });
+    const reads = [tools(jobs).status(job.jobId), tools(jobs).status(job.jobId)];
+    await vi.advanceTimersByTimeAsync(9_000);
+    expect(woken).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    for (const read of reads)
+      await expect(read).resolves.toMatchObject({ jobId: job.jobId, state: "ended" });
+    expect(woken).toHaveBeenCalledOnce();
+  });
+
+  it("answers job_status with the running job after 20 seconds", async () => {
+    const jobs = lasting(90_000);
+    const called = tools(jobs).shell("spi test legal");
+    await pass(20_000);
+    const { jobId } = (await called) as { jobId: string };
+    const answered = vi.fn();
+    const read = Promise.resolve(tools(jobs).status(jobId)).then(answered);
+    await vi.advanceTimersByTimeAsync(19_000);
+    expect(answered).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await read;
+    expect(answered).toHaveBeenCalledWith(expect.objectContaining({ jobId, state: "running" }));
+  });
+
+  it("stops waiting when the turn stops, and still reports the command's end", async () => {
+    const jobs = lasting(5_000);
+    const woken = vi.fn();
+    jobs.onEnded(woken);
+    const turn = new AbortController();
+    const called = tools(jobs, "thread", turn.signal).shell("spi status");
+    await vi.waitFor(() => expect(vi.getTimerCount()).toBeGreaterThan(1));
+    turn.abort();
+    await expect(called).resolves.toMatchObject({ state: "running" });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await vi.waitFor(() => expect(woken).toHaveBeenCalledOnce());
+  });
+});
+
 const head = "a".repeat(40);
 const until = (promise: Promise<void>) => ({
   target: { forge: "github" as const, repository: "Azure/osdu-spi-legal", number: 132, head },
@@ -613,7 +1095,7 @@ const until = (promise: Promise<void>) => ({
   },
 });
 
-it("runs a command beside a waiting check wait, but not beside another command", async () => {
+it("runs a command beside a waiting check wait, and queues another command", async () => {
   let release!: () => void;
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -624,13 +1106,14 @@ it("runs a command beside a waiting check wait, but not beside another command",
   }, 10);
   const wait = await jobs.start("thread", ["wait_checks"], until(held));
   await expect(jobs.start("thread", ["wait_checks"], until(held))).resolves.toEqual(wait);
-  const command = (await tools(jobs).spi(["status"])) as { jobId: string };
-  await expect(tools(jobs).spi(["reconcile"])).rejects.toThrow(command.jobId);
+  const command = (await tools(jobs).shell("spi status")) as { jobId: string };
+  await expect(tools(jobs).shell("spi reconcile")).resolves.toMatchObject({ state: "queued" });
   expect(jobs.runningWork().get("thread")).toEqual([
     { jobId: wait.jobId, kind: "wait", label: "PR #132's checks", head },
     { jobId: command.jobId, kind: "command", label: "spi status" },
   ]);
-  await jobs.stop("thread", command.jobId);
+  for (const { jobId } of jobs.ledger.list("thread").slice(1).reverse())
+    await jobs.stop("thread", jobId);
   expect(jobs.busy("thread")).toBe(wait.jobId);
   const done = new Promise<void>((resolve) => jobs.onEnded(() => resolve()));
   release();
@@ -644,7 +1127,7 @@ const once = (signal: AbortSignal) =>
 it("says a command that a signal ended was interrupted, and one stopped before it ran never ran", async () => {
   const jobs = host(node(`process.stderr.write("going down\\n"); process.kill(process.pid, 9);`));
   if (process.platform !== "win32")
-    await expect(tools(jobs).spi(["status"])).resolves.toMatchObject({
+    await expect(tools(jobs).shell("spi status")).resolves.toMatchObject({
       outcome: "failed",
       ending: "interrupted",
       exitCode: null,
@@ -655,14 +1138,14 @@ it("says a command that a signal ended was interrupted, and one stopped before i
     await once(signal);
     throw new Error("aborted");
   }, 10);
-  const started = await waiting.start("other", ["status"]);
+  const started = await waiting.start("other", ["spi status"], call());
   await waiting.stop("other", started.jobId);
   expect(waiting.ledger.get("other", started.jobId)).toMatchObject({
     outcome: "cancelled",
     ending: "cancelled",
     reason: "The job was stopped before it ran.",
   });
-  const cut = await waiting.start("other", ["status"]);
+  const cut = await waiting.start("other", ["spi status"], call());
   await waiting.close();
   expect(waiting.ledger.get("other", cut.jobId)).toMatchObject({ ending: "cancelled" });
 });
@@ -694,21 +1177,21 @@ it.each([
     { outcome: "succeeded", lastLine: "okay", result: { kind: "text" } },
   ],
 ])("keeps the last line of %s", async (_name, code, expected) => {
-  const ended = await tools(host(node(code))).spi(["status"]);
+  const ended = await tools(host(node(code))).shell("spi status");
   expect(ended).toMatchObject({ ending: "exited", ...expected });
   expect(ended).not.toHaveProperty("reason");
 });
 
 it("keeps a credential out of the last line of a command that returned JSON", async () => {
   const code = `process.stdout.write("{}"); process.stderr.write("used ${token}\\n"); process.exitCode = 2`;
-  const ended = await tools(host(node(code))).spi(["status"]);
+  const ended = await tools(host(node(code))).shell("spi status");
   expect(ended).toMatchObject({ lastLine: expect.stringContaining("used ") });
   expect(JSON.stringify(ended)).not.toContain(token);
 });
 
 it.skipIf(process.platform === "win32")("names the signal that ended a command", async () => {
   const jobs = host(node(`process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000);`));
-  await expect(tools(jobs).spi(["status"])).resolves.toMatchObject({
+  await expect(tools(jobs).shell("spi status")).resolves.toMatchObject({
     outcome: "failed",
     ending: "interrupted",
     exitCode: null,
@@ -720,12 +1203,9 @@ it.each([
   ["stopped", "The job was stopped."],
   ["quit", "SPI Code quit while the job was running."],
 ])("does not blame a signal for a running command that was %s", async (ending, reason) => {
-  const jobs = host(node(`setInterval(() => {}, 1000);`), 10);
-  const { jobId } = await jobs.start("thread", ["status"]);
-  await vi.waitFor(() =>
-    expect(existsSync(join(root, "spi-jobs", jobId, "stderr.log"))).toBe(true),
-  );
-  await delay(50);
+  const jobs = host(node(`console.log("up"); setInterval(() => {}, 1000);`), 10);
+  const { jobId } = await jobs.start("thread", ["spi status"], call());
+  await vi.waitFor(() => expect(jobs.list("thread")).toMatchObject([{ lastLine: "up" }]));
   if (ending === "stopped") await jobs.stop("thread", jobId);
   else await jobs.close();
   expect(jobs.ledger.get("thread", jobId)).toMatchObject({
@@ -770,9 +1250,9 @@ it("lists a running command's newest line, and an ended one's own: stderr's when
     10,
   );
   const ended = new Promise<JobEnded>((resolve) => jobs.onEnded(resolve));
-  await jobs.start("thread", ["test", "legal"]);
-  await vi.waitFor(async () =>
-    expect(await jobs.list("thread")).toEqual([
+  await jobs.start("thread", ["spi test legal"], call());
+  await vi.waitFor(() =>
+    expect(jobs.list("thread")).toEqual([
       expect.objectContaining({
         state: "running",
         label: "spi test legal",
@@ -986,9 +1466,11 @@ it("gives a turn only an ending job_status returned, without the host's own reco
     hasThread: () => true,
     jobDelivery: () => undefined,
   };
-  const offer = spiJobOffers(jobs, () => ({ supervised: false, events: undefined })).find(
-    ({ description }) => description.name === "job_status",
-  );
+  const offer = jobOffers(
+    jobs,
+    () => ({ supervised: false, events: undefined }),
+    async () => root,
+  ).find(({ description }) => description.name === "job_status");
   if (!offer) throw new Error("Missing tool");
   const { handler } = givesEndings(offer, () => engine).bind({
     threadId: "thread",

@@ -124,6 +124,10 @@ export function stepWords(
         words.length ? line(`spi ${words.join(" ")}`) : "an spi command",
       );
     }
+    case "shell": {
+      const command = text(args, "command");
+      return both(["Running", "Ran"], command ? line(command) : "a command");
+    }
     case UPDATE_PLAN:
       return { busy: "Updating the plan", done: "Updated the plan" };
     case "spi_line":

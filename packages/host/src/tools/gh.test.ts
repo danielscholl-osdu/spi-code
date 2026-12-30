@@ -10,7 +10,7 @@ import { type ExecRunner, KNOWN_SERVICES, RecordingExec } from "@spi-code/core";
 import type { TurnRequest } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SpiJobs } from "../jobs/spi-jobs.js";
-import { spiJobOffers } from "../jobs/tools.js";
+import { jobOffers } from "../jobs/tools.js";
 import { ScopeRegistry } from "../scopes/registry.js";
 import { openStore } from "../store/open.js";
 import { ghOffer } from "./gh.js";
@@ -84,8 +84,8 @@ let jobs: SpiJobs;
 beforeEach(async () => {
   directory = await mkdtemp(join(tmpdir(), "spicode-gh-"));
   db = openStore(join(directory, "runs.sqlite"));
-  jobs = new SpiJobs(db, directory, async () => {
-    throw new Error("The spi CLI does not run GitHub jobs");
+  jobs = new SpiJobs(db, async () => {
+    throw new Error("The shell does not run GitHub jobs");
   });
 });
 
@@ -278,37 +278,32 @@ it("rejects writes and arbitrary gh arguments before making any call", async () 
 
 it("reuses a running wait and sends one notice after the head moves", async () => {
   const base = record(red);
-  const moved = deferred<void>();
-  let pulled = 0;
+  let moved = false;
   const { call } = tool(red, async (cmd, argv, opts) => {
-    if (argv.at(-1) === checkPath(red)) await moved.promise;
-    if (argv.at(-1) === pullPath(red) && ++pulled === 3) return output(green.pull);
+    if (argv.at(-1) === pullPath(red) && moved) return output(green.pull);
     return base(cmd, argv, opts);
   });
   const received = deferred<JobEnded>();
   const notice = vi.fn(received.resolve);
   jobs.onEnded(notice);
 
-  try {
-    const first = await call({ command: "wait_checks" });
-    expect(
-      await call(
-        {
-          command: "wait_checks",
-          pull: { repo: red.repo.toLowerCase(), number: red.number },
-        },
-        new AbortController().signal,
-      ),
-    ).toEqual(first);
-    expect(jobs.ledger.list("thread")).toEqual([
-      expect.objectContaining({
-        ...(first as object),
-        argv: ["wait_checks", `${red.repo}#${red.number}`],
-      }),
-    ]);
-  } finally {
-    moved.resolve();
-  }
+  const first = await call({ command: "wait_checks" });
+  expect(
+    await call(
+      {
+        command: "wait_checks",
+        pull: { repo: red.repo.toLowerCase(), number: red.number },
+      },
+      new AbortController().signal,
+    ),
+  ).toEqual(first);
+  expect(jobs.ledger.list("thread")).toEqual([
+    expect.objectContaining({
+      ...(first as object),
+      argv: ["wait_checks", `${red.repo}#${red.number}`],
+    }),
+  ]);
+  moved = true;
   await expect(received.promise).resolves.toMatchObject({
     reason: "The pull request head moved.",
     result: {
@@ -602,7 +597,11 @@ it.each([
   if (ending === "not_read") expect(ended).not.toHaveProperty("checks");
   else expect(ended.checks).toMatchObject({ state: "read", settled: true });
 
-  const [, status] = spiJobOffers(jobs, () => ({ supervised: false, events: undefined }));
+  const [, status] = jobOffers(
+    jobs,
+    () => ({ supervised: false, events: undefined }),
+    async () => directory,
+  );
   const args = { jobId: ended.jobId };
   const answer = await status
     ?.bind({
@@ -723,32 +722,31 @@ it("claims nothing of the checks when a wait is stopped before its first read, o
 });
 
 it("waits on two pull requests at once and names the other one by its service", async () => {
-  const hold = deferred<void>();
-  const runs: ExecRunner = async (cmd, argv, opts) => {
-    if (argv.at(-1)?.includes("/check-runs")) await hold.promise;
-    return record(argv.at(-1)?.includes(red.repo) ? red : green)(cmd, argv, opts);
-  };
+  const check_runs = green.checks.check_runs.map((run) => ({
+    ...run,
+    status: "in_progress",
+    conclusion: null,
+  }));
+  const unfinished = { ...green, checks: { ...green.checks, check_runs } };
+  const runs: ExecRunner = (cmd, argv, opts) =>
+    record(argv.at(-1)?.includes(red.repo) ? red : unfinished)(cmd, argv, opts);
   const { call } = tool(green, runs, { ...quick, limitMs: 60_000 });
-  try {
-    await call({ command: "wait_checks" });
-    await call({ command: "wait_checks", pull: { repo: red.repo, number: red.number } });
-    expect(jobs.runningWork().get("thread")).toEqual([
-      {
-        jobId: expect.any(String),
-        kind: "wait",
-        label: `PR #${green.number}'s checks`,
-        head: green.pull.head.sha,
-      },
-      {
-        jobId: expect.any(String),
-        kind: "wait",
-        label: `indexer PR #${red.number}'s checks`,
-        head: red.pull.head.sha,
-      },
-    ]);
-  } finally {
-    hold.resolve();
-  }
+  await call({ command: "wait_checks" });
+  await call({ command: "wait_checks", pull: { repo: red.repo, number: red.number } });
+  expect(jobs.runningWork().get("thread")).toEqual([
+    {
+      jobId: expect.any(String),
+      kind: "wait",
+      label: `PR #${green.number}'s checks`,
+      head: green.pull.head.sha,
+    },
+    {
+      jobId: expect.any(String),
+      kind: "wait",
+      label: `indexer PR #${red.number}'s checks`,
+      head: red.pull.head.sha,
+    },
+  ]);
 });
 
 const signal = new AbortController().signal;

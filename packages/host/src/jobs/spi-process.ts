@@ -2,11 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import { spawn } from "node:child_process";
-import { constants, writeFileSync } from "node:fs";
-import { access, open, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
-import { stripVTControlCharacters } from "node:util";
+import { join, win32 } from "node:path";
 import {
   type CheckRead,
   type JobEnding,
@@ -14,18 +11,26 @@ import {
   JobResultSchema,
   type JobStream,
 } from "@spi-code/contracts";
+import { windowsSystemRoot } from "@spi-code/tools";
 import { mergePaths, readPath, scrubEnvironment } from "../env/shell-environment.js";
 import { killTree } from "../exec/host-exec.js";
 import { liveText, profiles } from "../exec/live-redactor.js";
+import type { JobOutput } from "./job-output.js";
 
-const JSON_LIMIT = 256 * 1024;
-const TAIL_LIMIT = 8 * 1024;
-const LOG_PAGE = 64 * 1024;
-const LINE_LIMIT = 200;
+const JSON_LIMIT = 64 * 1024;
+const LOG_LIMIT = 64 * 1024 * 1024;
 
-export function spiEnvironment(env: NodeJS.ProcessEnv, capturedPath?: string): NodeJS.ProcessEnv {
+/** The operator's environment and sign-ins, without what the app's own processes were given. */
+export function commandEnvironment(
+  env: NodeJS.ProcessEnv,
+  capturedPath?: string,
+): NodeJS.ProcessEnv {
   const platform = process.platform;
-  const clean = scrubEnvironment(env);
+  const clean = Object.fromEntries(
+    Object.entries(scrubEnvironment(env)).filter(
+      ([name]) => !/^(?:ELECTRON|SPI_CODE)_/iu.test(name),
+    ),
+  );
   const path = mergePaths(
     platform,
     capturedPath,
@@ -36,56 +41,25 @@ export function spiEnvironment(env: NodeJS.ProcessEnv, capturedPath?: string): N
   return { ...clean, PATH: path };
 }
 
-async function findSpi(env: NodeJS.ProcessEnv): Promise<string> {
-  const name = process.platform === "win32" ? "spi.exe" : "spi";
-  for (const directory of (env.PATH ?? "").split(delimiter)) {
-    if (!isAbsolute(directory)) continue;
-    const path = join(directory, name);
-    try {
-      if (!(await stat(path)).isFile()) continue;
-      await access(path, constants.X_OK);
-      return path;
-    } catch {
-      // Keep looking on the operator's PATH.
-    }
-  }
-  throw new Error("The spi CLI is not installed on the operator's PATH.");
-}
+const POWERSHELL_ENDS = `
+if (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE }; exit 1 }`;
 
-const logFile = (directory: string, stream: JobStream) => join(directory, `${stream}.log`);
-
-async function tail(path: string) {
-  const file = await open(path, "r");
-  try {
-    const { size } = await file.stat();
-    const truncated = size > TAIL_LIMIT;
-    const bytes = Buffer.alloc(Math.min(TAIL_LIMIT, size));
-    const { bytesRead } = await file.read(bytes, 0, bytes.length, size - bytes.length);
-    const text = bytes.subarray(0, bytesRead).toString("utf8");
-    return { text: truncated ? text.replace(/^\uFFFD+/u, "") : text, truncated };
-  } finally {
-    await file.close();
-  }
-}
-
-export function lastLineOf(text: string): string | undefined {
-  const line = stripVTControlCharacters(text)
-    .split(/[\r\n]+/u)
-    .filter((candidate) => candidate.trim())
-    .at(-1);
-  return line
-    ?.trim()
-    .slice(0, LINE_LIMIT)
-    .replace(/[\uD800-\uDBFF]$/, "");
-}
-
-/** The newest line a running command wrote to its redacted log; undefined before there is one. */
-export async function lastOutput(directory: string): Promise<string | undefined> {
-  try {
-    return lastLineOf((await tail(logFile(directory, "stdout"))).text);
-  } catch {
-    return undefined;
-  }
+/** The shell that reads a command, which reaches it as one argument, exactly as written. */
+export function shellCommand(
+  command: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): [executable: string, argv: string[]] {
+  if (platform !== "win32") return ["/bin/bash", ["-c", command]];
+  const shell = win32.join(
+    windowsSystemRoot(env),
+    String.raw`System32\WindowsPowerShell\v1.0\powershell.exe`,
+  );
+  const utf8 = "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n";
+  return [
+    shell,
+    ["-NoProfile", "-NonInteractive", "-Command", `${utf8}${command}${POWERSHELL_ENDS}`],
+  ];
 }
 
 function jsonResult(stdout: string): JobResult | undefined {
@@ -94,41 +68,7 @@ function jsonResult(stdout: string): JobResult | undefined {
     const result = JobResultSchema.safeParse({ kind: "json", value });
     if (result.success) return result.data;
   } catch {
-    // The on-disk log supplies the text result.
-  }
-}
-
-export async function spiResult(directory: string): Promise<JobResult> {
-  const [stdout, stderr] = await Promise.all([
-    tail(logFile(directory, "stdout")),
-    tail(logFile(directory, "stderr")),
-  ]);
-  return {
-    kind: "text",
-    stdout: stdout.text,
-    stderr: stderr.text,
-    truncated: stdout.truncated || stderr.truncated,
-  };
-}
-
-export async function readJobLog(directory: string, stream: JobStream, offset: number) {
-  const file = await open(logFile(directory, stream), "r").catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== "ENOENT") throw error;
-  });
-  if (!file) return { text: "", nextOffset: offset, eof: true, available: false };
-  try {
-    const bytes = Buffer.alloc(LOG_PAGE + 3);
-    const { bytesRead } = await file.read(bytes, 0, bytes.length, offset);
-    let end = Math.min(bytesRead, LOG_PAGE);
-    // Include the rest of a UTF-8 character that crosses the page boundary.
-    while (end < bytesRead && ((bytes[end] ?? 0) & 0xc0) === 0x80) end++;
-    return {
-      text: bytes.subarray(0, end).toString("utf8"),
-      nextOffset: offset + end,
-      eof: end === bytesRead && bytesRead < bytes.length,
-    };
-  } finally {
-    await file.close();
+    // The output itself supplies the text result.
   }
 }
 
@@ -143,116 +83,132 @@ export interface SpiExit {
   movedTo?: string;
 }
 
-/** Rejects only when the process never ran. */
-export type RunSpi = (argv: string[], directory: string, signal: AbortSignal) => Promise<SpiExit>;
+/** Rejects only when the process never ran. A wait has no working folder and no launch to record. */
+export type RunJob = (
+  argv: string[],
+  output: JobOutput,
+  signal: AbortSignal,
+  cwd?: string,
+  launching?: () => void,
+) => Promise<SpiExit>;
 
-export function spiRunner(
+/** Runs a command's one argument in the operator's shell. */
+export function shellRunner(
   env: NodeJS.ProcessEnv,
   capturedPath?: () => Promise<string | undefined>,
-): RunSpi {
-  return async (argv, directory, signal) => {
-    const childEnv = spiEnvironment(env, await capturedPath?.());
-    return runSpiProcess(await findSpi(childEnv), argv, childEnv, directory, signal);
+): RunJob {
+  return async ([command = ""], output, signal, cwd, launching) => {
+    const childEnv = commandEnvironment(env, await capturedPath?.());
+    const [executable, argv] = shellCommand(command, childEnv);
+    return runProcess(executable, argv, childEnv, output, signal, { cwd, launching });
   };
 }
 
-export async function runSpiProcess(
+/** Kills what a finished command left in its group, so nothing runs without a row or a Stop. */
+async function endLeftovers(pid: number) {
+  if (process.platform !== "win32") await killTree(pid).catch(() => {});
+}
+
+interface RunOptions {
+  cwd?: string | undefined;
+  logLimit?: number;
+  /** Told just before the process starts. */
+  launching?: (() => void) | undefined;
+}
+
+export async function runProcess(
   executable: string,
   argv: string[],
   env: NodeJS.ProcessEnv,
-  directory: string,
+  output: JobOutput,
   signal: AbortSignal,
+  { cwd, logLimit = LOG_LIMIT, launching }: RunOptions = {},
 ): Promise<SpiExit> {
-  const stdout = await open(logFile(directory, "stdout"), "wx", 0o600);
-  try {
-    const stderr = await open(logFile(directory, "stderr"), "wx", 0o600);
-    try {
-      signal.throwIfAborted();
-      return await new Promise<SpiExit>((resolve) => {
-        const child = spawn(executable, argv, {
-          cwd: directory,
-          env,
-          shell: false,
-          detached: process.platform !== "win32",
-          windowsHide: true,
-          stdio: ["ignore", "pipe", "pipe"],
+  signal.throwIfAborted();
+  launching?.();
+  return new Promise<SpiExit>((resolve) => {
+    const child = spawn(executable, argv, {
+      cwd,
+      env,
+      shell: false,
+      detached: process.platform !== "win32",
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let reason: string | undefined;
+    let termination: Promise<void> | undefined;
+    let closePipes: ReturnType<typeof setTimeout> | undefined;
+    const endProcess = () => {
+      if (child.pid === undefined || termination) return;
+      termination = killTree(child.pid)
+        .catch(() => {
+          reason = "The command's processes could not be stopped.";
+          child.kill("SIGKILL");
+        })
+        .then(() => {
+          closePipes = setTimeout(() => {
+            child.stdout.destroy();
+            child.stderr.destroy();
+          }, 1000).unref();
         });
-        let reason: string | undefined;
-        let termination: Promise<void> | undefined;
-        let closePipes: ReturnType<typeof setTimeout> | undefined;
-        const endProcess = () => {
-          if (child.pid === undefined || termination) return;
-          termination = killTree(child.pid)
-            .catch(() => {
-              reason = "The spi process tree could not be stopped.";
-              child.kill("SIGKILL");
-            })
-            .then(() => {
-              closePipes = setTimeout(() => {
-                child.stdout.destroy();
-                child.stderr.destroy();
-              }, 1000).unref();
-            });
-        };
-        let output: string[] | undefined = [];
-        let outputBytes = 0;
-        const failure = (error: Error) => {
-          reason ??= liveText(error.message);
-          endProcess();
-        };
-        const capture = (stream: NodeJS.ReadableStream, fd: number, retainJson = false) => {
-          const redactor = profiles.journal.assistantText();
-          const write = (text: string) => {
-            if (text) writeFileSync(fd, text);
-          };
-          stream
-            .setEncoding("utf8")
-            .on("data", (text: string) => {
-              try {
-                if (retainJson && output) {
-                  outputBytes += Buffer.byteLength(text);
-                  if (outputBytes <= JSON_LIMIT) output.push(text);
-                  else output = undefined;
-                }
-                write(redactor.push(text));
-              } catch (error) {
-                failure(error instanceof Error ? error : new Error("Could not write the spi log."));
-              }
-            })
-            .on("error", failure);
-          return () => write(redactor.flush());
-        };
-        const flushStdout = capture(child.stdout, stdout.fd, true);
-        const flushStderr = capture(child.stderr, stderr.fd);
-        signal.addEventListener("abort", endProcess, { once: true });
-        child.on("error", failure);
-        child.once("close", async (exitCode, killedBy) => {
-          signal.removeEventListener("abort", endProcess);
-          await termination;
-          clearTimeout(closePipes);
+    };
+    const failure = (error: Error) => {
+      reason ??= liveText(error.message);
+      endProcess();
+    };
+    let json: string[] | undefined = [];
+    let jsonBytes = 0;
+    const capture = (stream: JobStream) => {
+      const redactor = profiles.journal.assistantText();
+      let printed = 0;
+      const write = (text: string) => {
+        if (text) output.write(stream, text);
+      };
+      child[stream]
+        .setEncoding("utf8")
+        .on("data", (text: string) => {
+          if (printed > logLimit) return;
+          printed += Buffer.byteLength(text);
           try {
-            flushStdout();
-            flushStderr();
-          } catch {
-            reason ??= "Could not finish writing the spi log.";
+            if (stream === "stdout" && json) {
+              jsonBytes += Buffer.byteLength(text);
+              if (jsonBytes <= JSON_LIMIT) json.push(text);
+              else json = undefined;
+            }
+            write(redactor.push(text));
+          } catch (error) {
+            failure(error instanceof Error ? error : new Error("Could not keep the output."));
           }
-          const result = output && jsonResult(output.join(""));
-          const started = child.pid !== undefined;
-          if (killedBy && !termination) reason ??= `The spi process was ended by ${killedBy}.`;
-          // A process the host ended after a failed log write has no exit code of its own.
-          const code = started && !termination ? exitCode : null;
-          resolve({
-            exitCode: code,
-            ...(code === null ? { ending: started ? "interrupted" : "could_not_start" } : {}),
-            ...(reason === undefined ? {} : { reason }),
-            ...(result === undefined ? {} : { result }),
-          });
-        });
+          if (printed > logLimit)
+            failure(new Error("The command was ended because its output passed the log's limit."));
+        })
+        .on("error", failure);
+      return () => write(redactor.flush());
+    };
+    const flushes = [capture("stdout"), capture("stderr")];
+    signal.addEventListener("abort", endProcess, { once: true });
+    child.on("error", failure);
+    child.once("close", async (exitCode, killedBy) => {
+      signal.removeEventListener("abort", endProcess);
+      await termination;
+      clearTimeout(closePipes);
+      if (child.pid !== undefined && !termination) await endLeftovers(child.pid);
+      try {
+        for (const flush of flushes) flush();
+      } catch {
+        reason ??= "Could not keep the end of the output.";
+      }
+      const result = json && jsonResult(json.join(""));
+      const started = child.pid !== undefined;
+      if (killedBy && !termination) reason ??= `The command was ended by ${killedBy}.`;
+      // A process the host ended itself has no exit code of its own.
+      const code = started && !termination ? exitCode : null;
+      resolve({
+        exitCode: code,
+        ...(code === null ? { ending: started ? "interrupted" : "could_not_start" } : {}),
+        ...(reason === undefined ? {} : { reason }),
+        ...(result === undefined ? {} : { result }),
       });
-    } finally {
-      await stderr.close();
-    }
-  } finally {
-    await stdout.close();
-  }
+    });
+  });
 }

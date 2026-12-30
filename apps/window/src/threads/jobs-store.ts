@@ -102,6 +102,14 @@ export function createJobsStore(
           const job = jobs.find(({ jobId }) => jobKey(threadId, jobId) === key);
           return job !== undefined && job.state !== "ended";
         };
+        const printed = new Set(
+          get().known[threadId]?.flatMap(({ jobId, lastLine }) => (lastLine ? jobId : [])),
+        );
+        // The host lists an ended job's last line for as long as it holds its log.
+        const dropped = jobs.filter(
+          ({ jobId, state, lastLine }) => state === "ended" && !lastLine && printed.has(jobId),
+        );
+        for (const { jobId } of dropped) forget(threadId, jobId, "stdout", "stderr");
         set(({ lists, known, stopping }) => ({
           lists: { ...lists, [threadId]: jobs },
           known: { ...known, [threadId]: jobs },
@@ -112,6 +120,13 @@ export function createJobsStore(
           ),
         }));
       });
+    };
+    /** What was read of a log is no longer the log. */
+    const forget = (threadId: string, jobId: string, ...streams: JobStream[]) => {
+      const keys = new Set(streams.map((stream) => logKey(threadId, jobId, stream)));
+      set(({ logs }) => ({
+        logs: Object.fromEntries(Object.entries(logs).filter(([key]) => !keys.has(key))),
+      }));
     };
     const arm = (threadId: string) =>
       polls.set(
@@ -192,27 +207,28 @@ export function createJobsStore(
         set(({ logs }) => ({ logs: { ...logs, [key]: page } }));
         request("thread.job.log", { threadId, jobId, stream, offset }, (reply) => {
           const current = get().logs[key];
-          if (!current) return;
-          const next: JobLog =
-            reply.type === "thread.job.log.result"
-              ? {
-                  text: current.text + reply.payload.text,
-                  nextOffset: reply.payload.nextOffset,
-                  eof: reply.payload.eof,
-                  ...(reply.payload.available === false ? { gone: true as const } : {}),
-                  ...(ended && (reply.payload.eof || reply.payload.available === false)
-                    ? { final: true as const }
-                    : {}),
-                  reading: false,
-                }
-              : {
-                  ...current,
-                  reading: false,
-                  reason:
-                    reply.type === "error"
-                      ? reply.payload.message
-                      : "The host did not read the log.",
-                };
+          if (current !== page) return;
+          const read = reply.type === "thread.job.log.result" ? reply.payload : undefined;
+          const gone = read?.available === false;
+          if (read && !gone && read.nextOffset < offset) {
+            forget(threadId, jobId, stream);
+            return get().readLog(threadId, jobId, stream, ended);
+          }
+          const next: JobLog = read
+            ? {
+                text: gone ? "" : current.text + read.text,
+                nextOffset: gone ? 0 : read.nextOffset,
+                eof: read.eof,
+                ...(gone ? { gone: true as const } : {}),
+                ...(ended && (read.eof || gone) ? { final: true as const } : {}),
+                reading: false,
+              }
+            : {
+                ...current,
+                reading: false,
+                reason:
+                  reply.type === "error" ? reply.payload.message : "The host did not read the log.",
+              };
           set(({ logs }) => ({ logs: { ...logs, [key]: next } }));
         });
       },

@@ -3,6 +3,8 @@
 
 import type { SessionEvent } from "@microsoft/copilot-sdk";
 import type { RuntimeEvents, RuntimeStop } from "@spi-code/threads";
+import { journalResult } from "../jobs/delivery.js";
+import { JOB_STATUS, SHELL } from "../tools/tool-names.js";
 
 /** Copilot's own error for a turn. Its message alone does not say what went wrong. */
 export class CopilotTurnError extends Error {
@@ -59,6 +61,8 @@ export function trackTurn(
   );
   const calls = new Map<string, string>();
   const finishedCalls = new Set<string>();
+  /** Calls that return what a command printed. */
+  const jobCalls = new Set<string>();
   const replies = new Set<string>();
   const streamed = new Set<string>();
   const committed = new Set<string>();
@@ -171,12 +175,14 @@ export function trackTurn(
         if (provisional ? !consumed || fusion?.fusionId !== fusionId : owner !== turnId || ended)
           break;
         calls.set(toolCallId, owner);
+        if (toolName === SHELL || toolName === JOB_STATUS) jobCalls.add(toolCallId);
         writing = undefined;
         events.toolStarted({
           callId: toolCallId,
           name: toolName,
           kind: toolName === "bash" || toolName === "powershell" ? "command" : "tool",
           arguments: args ?? null,
+          ...(toolName === SHELL ? { verbatim: true as const } : {}),
         });
         break;
       }
@@ -205,7 +211,7 @@ export function trackTurn(
           ...(!success && error?.remediation === "review_sandbox_policy"
             ? { blocked: "sandbox" as const }
             : {}),
-          result: output,
+          result: success && jobCalls.has(toolCallId) ? journalResult(output) : output,
         });
         onStep(fusionId === undefined && !provisional);
         break;

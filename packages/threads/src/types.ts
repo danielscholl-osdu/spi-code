@@ -164,6 +164,8 @@ export interface ToolStart {
   name: string;
   kind: "command" | "tool";
   arguments: JsonValue;
+  /** Recorded as given, for a command the operator reads as it runs. */
+  verbatim?: true;
 }
 
 export interface ToolResult {
@@ -188,6 +190,8 @@ export interface ApprovalRequest {
   path?: string;
   diff?: string;
   reason?: string;
+  /** The detail is recorded as given, for a command the operator reads as it runs. */
+  verbatim?: true;
   /** Whether this request is waiting for the operator; false denotes a host decision. */
   asked?: boolean;
 }
@@ -246,6 +250,8 @@ export interface ThreadEngineOptions<Tool> {
   redactor?: JournalOutputRedactor;
   onUnreadableThread?(id: string): void;
   hasRunningJob?(id: string): boolean;
+  /** What an ended job returned, when the host holds more than the journal does. */
+  jobResult?(threadId: string, jobId: string): JsonValue | undefined;
   onHostTurnChanged?(): void;
   /** Synchronous host writes made in the legacy tombstone's journal-removal transaction. */
   recoverDeletedThread?(id: string): void;

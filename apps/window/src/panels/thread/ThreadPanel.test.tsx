@@ -370,15 +370,29 @@ describe("a job's log and checks tabs", () => {
     expect(stops()).toHaveLength(1);
   });
 
-  it("says a log the host no longer has is not available, never that it ended", async () => {
+  it("says an ended command's log was not kept, never that it is empty or loading", async () => {
     const shell = await mountJobs();
     await shell.show("old");
     await shell.serve(() => ({ text: "", available: false }));
-    expect(shell.body()?.textContent).toContain("Log not available");
-    expect(shell.body()?.textContent).not.toContain("End of log");
+    expect(shell.body()?.querySelector(".job-tab-end p")?.textContent).toBe("Log not kept");
+    expect(shell.body()?.textContent).not.toMatch(/End of log|No output|Reading/u);
     await act(async () => showSide("log:missing"));
     await shell.serve(() => ({ text: "" }));
     expect(shell.body()?.textContent).toContain("not in the thread's list");
+  });
+
+  it("says a log was not kept when the host drops it between two pages", async () => {
+    const shell = await mountJobs();
+    await shell.show("old");
+    let pages = 0;
+    await shell.serve((_, stream) =>
+      stream === "stdout" && !pages++
+        ? { text: "first page\n", nextOffset: 11, eof: false }
+        : { text: "", nextOffset: 11, available: false },
+    );
+    expect(pages).toBe(2);
+    expect(shell.body()?.querySelector(".job-tab-end p")?.textContent).toBe("Log not kept");
+    expect(shell.body()?.textContent).not.toContain("first page");
   });
 
   it.each([

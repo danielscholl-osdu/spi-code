@@ -34,8 +34,8 @@ import { liveText, profiles, remember, rememberEnvironment } from "../exec/live-
 import { readSendCredential, type SendExec, sendExec } from "../exec/send-credential.js";
 import { givesEndings, holdUndelivered, noticeOf } from "../jobs/delivery.js";
 import { SpiJobs } from "../jobs/spi-jobs.js";
-import { spiRunner } from "../jobs/spi-process.js";
-import { spiJobOffers } from "../jobs/tools.js";
+import { shellRunner } from "../jobs/spi-process.js";
+import { jobOffers } from "../jobs/tools.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
@@ -94,7 +94,10 @@ export interface ThreadHostOptions {
   workspaces: (git: PrivilegedGit) => ScopeWorkspaces;
   runtime: (onCredential: (token: string) => void) => Promise<CopilotRuntime>;
   env: NodeJS.ProcessEnv;
-  spiPath?: () => Promise<string | undefined>;
+  /** The PATH a command runs with: the operator's own, then the app's tools. */
+  commandPath?: () => Promise<string | undefined>;
+  /** How long a call waits for its command; the job runner's own limit when omitted. */
+  commandWaitMs?: number;
   /** The operator's name and email for a commit; undefined when they are not known. */
   identity?: () => Promise<CommitIdentity | undefined>;
   onThreadsChanged?: () => void;
@@ -218,23 +221,22 @@ export function openThreadHost(options: ThreadHostOptions) {
     };
     const jobs = new SpiJobs(
       db,
-      join(dirname(storePath), "spi-jobs"),
-      spiRunner(options.env, options.spiPath),
-      undefined,
+      shellRunner(options.env, options.commandPath),
+      options.commandWaitMs,
       () => {
         if (!cardAbort.signal.aborted) options.onThreadsChanged?.();
       },
       (threadId, jobId) => engine.jobDelivery(threadId, jobId),
     );
     const jobApprovals = new Map<string, RuntimeEvents>();
-    const jobOffers = spiJobOffers(jobs, ({ threadId, turnId }) => {
-      const thread = engine.read(threadId).thread;
-      return {
-        supervised:
-          thread.accessMode === "supervised" && scopes.lookup(thread.scope)?.kind !== "program",
+    const commandOffers = jobOffers(
+      jobs,
+      ({ threadId, turnId }) => ({
+        supervised: engine.read(threadId).thread.accessMode === "supervised",
         events: jobApprovals.get(turnId),
-      };
-    });
+      }),
+      async (id) => (await worktreeOf(id))?.target.worktree.cwd ?? threadFolder(id),
+    );
     let workspaces: ScopeWorkspaces | undefined;
     let cards: CardStore | undefined;
     const guides = () => readGuides(dirname(storePath));
@@ -251,7 +253,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       (id) => engine.read(id).thread,
     );
     const turnTools = spiToolProvider(tools, (thread) => [
-      ...jobOffers.map((offer) => givesEndings(offer, () => engine)),
+      ...commandOffers.map((offer) => givesEndings(offer, () => engine)),
       openRequestOffer((turn, details) => publish(turn.threadId, { turn, ...details })),
       ...updatePlanOffers,
       givesEndings(github, () => engine),
@@ -329,6 +331,12 @@ export function openThreadHost(options: ThreadHostOptions) {
           ...(landing ? { left: { branch: landing.branch, worktree: landing.worktree } } : {}),
         };
       });
+    /** The thread's own folder in the app's data, where nothing of a repository is kept. */
+    const threadFolder = async (id: string) => {
+      const folder = join(await (await options.git()).dataRoot(), "thread-temp", id);
+      await mkdir(folder, { recursive: true, mode: 0o700 });
+      return realpath(folder);
+    };
     /** Why a turn has no copy of its repository, by turn id. */
     const notCopied = new Map<string, string>();
     const resolveWorkspace = async (
@@ -353,9 +361,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         if (!asking) throw new Error(prepared.error);
         notCopied.set(turnId, copyFailure(prepared.error));
       }
-      const temp = join(await git.dataRoot(), "thread-temp", threadId);
-      await mkdir(temp, { recursive: true, mode: 0o700 });
-      const tempPath = await realpath(temp);
+      const tempPath = await threadFolder(threadId);
       if (!prepared.ok || prepared.workspace.kind === "program")
         return { cwd: tempPath, sandbox: { tempPath } };
       const { cwd } = prepared.workspace;
@@ -451,6 +457,10 @@ export function openThreadHost(options: ThreadHostOptions) {
       context,
       tools: turnTools,
       hasRunningJob: (id) => jobs.busy(id) !== undefined,
+      jobResult: (id, jobId) => {
+        const job = jobs.get(id, jobId);
+        return job?.state === "ended" ? job.result : undefined;
+      },
       ...(options.onThreadsChanged ? { onHostTurnChanged: options.onThreadsChanged } : {}),
       redactor: {
         text: (value) => profiles.journal.text(value),

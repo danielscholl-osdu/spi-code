@@ -25,7 +25,7 @@ export const GATED_KINDS: ReadonlySet<string> = new Set(Object.keys(PERMISSION_K
 
 export type ToolTier = "Read" | "Local" | "Command" | "Change" | "Consequential";
 export type ToolMilestone = "M3" | "M4" | "M5" | "M6";
-export const SPI = "spi";
+export const SHELL = "shell";
 export const JOB_STATUS = "job_status";
 export const START_BRANCH = "start_branch";
 export const OPEN_REQUEST = "open_request";
@@ -67,8 +67,7 @@ export const APPENDIX_A_TOOLS: readonly ToolMetadata[] = [
   { name: "edit_file", tier: "Local", milestone: "M5" },
   { name: "worktree_diff", tier: "Local", milestone: "M5" },
   { name: "commit", tier: "Local", milestone: "M5" },
-  { name: "run_command", tier: "Command", milestone: "M5" },
-  { name: SPI, tier: "Command", milestone: "M6" },
+  { name: SHELL, tier: "Command", milestone: "M6" },
   { name: "push_branch", tier: "Change", milestone: "M5" },
   { name: OPEN_REQUEST, tier: "Change", milestone: "M5" },
   { name: "approve_runs", tier: "Change", milestone: "M4" },

@@ -450,10 +450,13 @@ it("keeps the plan its latest completed update_plan set, and shows none it canno
   expect(threadPlan(call(1, "spi_line", {}, plan(first)))).toEqual([]);
 });
 
-it("words an spi call by its command and a plan update as the plan", () => {
+it("words a command by its first line, an earlier spi call by its arguments and a plan update as the plan", () => {
   expect(stepWords("spi", "tool", { argv: ["status", "--json"] })).toEqual({
     busy: "Running spi status --json",
     done: "Ran spi status --json",
   });
+  expect(stepWords("shell", "tool", { command: "\nkubectl get pods\necho" }).done).toBe(
+    "Ran kubectl get pods",
+  );
   expect(stepWords("update_plan", "tool", { steps: [] }).done).toBe("Updated the plan");
 });

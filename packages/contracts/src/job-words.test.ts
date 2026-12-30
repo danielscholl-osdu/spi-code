@@ -514,3 +514,14 @@ it("announces a start and an ending once, and never the time between", () => {
   ]);
   expect(jobNews([failed], [failed], clock)).toEqual([]);
 });
+
+it("opens an ended command's log only once the host holds it, and says when it is gone", () => {
+  const ended = { ...command, state: "ended", endedAt: START + MINUTE, exitCode: 0 } as const;
+  const job: JobSummary = { ...ended, outcome: "succeeded", ending: "exited" };
+  const view = (log?: "asked" | "gone") => jobView(job, { ...context, log });
+  expect(view()).toMatchObject({ opens: "log" });
+  expect(view()).not.toHaveProperty("gone");
+  expect(view("asked").opens).toBeUndefined();
+  expect(view("asked")).not.toHaveProperty("gone");
+  expect(view("gone")).toMatchObject({ opens: undefined, gone: "Log not kept" });
+});

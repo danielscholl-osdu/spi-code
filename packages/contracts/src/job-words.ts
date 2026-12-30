@@ -43,7 +43,9 @@ export interface JobView {
   note?: string;
   control?: "Stop" | "Stop waiting" | "Cancel";
   /** The side panel tab that holds the rest. */
-  opens?: "log" | "checks";
+  opens?: "log" | "checks" | undefined;
+  /** Said in place of the log, when it is gone. */
+  gone?: string;
   /** It runs, so its line opens the card. */
   live: boolean;
   line: { mark: JobMark; parts: readonly JobPart[]; note?: string };
@@ -59,10 +61,13 @@ export interface JobContext {
   lost?: boolean;
   /** It ended, no turn runs, and Copilot has not been given it: see `isUnreported`. */
   unreported?: boolean;
+  /** An ended command's log: asked until the host says whether it holds it. */
+  log?: "asked" | "gone" | undefined;
   /** The thread's own request, which a wait on it need not name by repository. */
   own?: { repository: string; number: number } | undefined;
 }
 
+export const LOG_NOT_KEPT = "Log not kept";
 const UNREPORTED = "Copilot reads this when you next send";
 
 export function elapsed(ms: number): string {
@@ -281,7 +286,7 @@ function waitEnd(job: EndedJob, wait: Wait | undefined, { clock }: JobContext): 
 
 /** Every word a job says, in the now block and on its line. */
 export function jobView(job: JobSummary, context: JobContext): JobView {
-  const { now, clock, stopping, lost, unreported, own } = context;
+  const { now, clock, stopping, lost, unreported, own, log } = context;
   const { wait } = job;
   const waits = isWait(job);
   const name = jobName(job);
@@ -304,6 +309,8 @@ export function jobView(job: JobSummary, context: JobContext): JobView {
     return {
       ...base,
       ...said,
+      ...(said.opens === "log" && log ? { opens: undefined } : {}),
+      ...(said.opens === "log" && log === "gone" ? { gone: LOG_NOT_KEPT } : {}),
       ...(under ? { detail: under } : {}),
       ...(unreported && failedCheck ? { note: UNREPORTED } : {}),
       line: {

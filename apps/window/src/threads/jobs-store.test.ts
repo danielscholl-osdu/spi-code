@@ -143,6 +143,52 @@ it("reads a log a page at a time from where the last page ended", () => {
   });
 });
 
+it("reads a log again from its start when the host's end of it moves back", () => {
+  const { store, posted, reply } = host();
+  const page = (text: string, nextOffset: number, eof: boolean, available?: boolean) =>
+    reply("thread.job.log.result", {
+      ...{ threadId: "t1", jobId: "j1", stream: "stdout" },
+      ...{ text, nextOffset, eof, available },
+    });
+  const log = () => store.getState().logs[logKey("t1", "j1", "stdout")];
+  const read = () => store.getState().readLog("t1", "j1", "stdout", true);
+  const asked = () => posted.at(-1)?.payload;
+  read();
+  page("x".repeat(65_536), 65_536, false);
+  read();
+  expect(asked()).toMatchObject({ offset: 65_536 });
+  // Of 66,005 bytes the host now holds the last 16,409.
+  page("", 16_409, true);
+  expect(asked()).toMatchObject({ offset: 0 });
+  expect(log()).toMatchObject({ text: "", reading: true });
+  page("y".repeat(16_409), 16_409, true);
+  expect(log()).toEqual({
+    text: "y".repeat(16_409),
+    nextOffset: 16_409,
+    eof: true,
+    final: true,
+    reading: false,
+  });
+});
+
+it("keeps no page of a log the host has dropped", () => {
+  const { store, reply } = host();
+  const page = (more: object) =>
+    reply("thread.job.log.result", {
+      ...{ threadId: "t1", jobId: "j1", stream: "stdout", text: "", nextOffset: 65_536 },
+      ...more,
+    });
+  store.getState().readLog("t1", "j1", "stdout", true);
+  page({ text: "x".repeat(65_536), eof: false });
+  store.getState().readLog("t1", "j1", "stdout", true);
+  page({ eof: true, available: false });
+  expect(store.getState().logs[logKey("t1", "j1", "stdout")]).toMatchObject({
+    text: "",
+    gone: true,
+    final: true,
+  });
+});
+
 it("claims nothing runs once the host has gone away, and reads again when it is back", () => {
   const { store, posted, list, reads } = host();
   store.getState().read("t1");

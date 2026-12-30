@@ -58,7 +58,7 @@ These hold across every feature.
 - **Every action is a typed tool with one tier:** Read, Local, Command, Change or Consequential. An action not in the tool table has no tool.
 - **Bindings are checked twice.** A write runs only if the facts it was approved against still hold when it is sent.
 - **A write is never re-sent blind.** After an interruption, the host looks up the outcome first.
-- **Code runs without credentials.** Copilot's file tools run in the Copilot SDK's sandbox, with no tokens, keychain, SSH agent or kube config. Copilot has no shell, and SPI Code pushes and opens requests only when the operator presses them.
+- **Copilot works as the operator, in sight.** Its `shell` tool runs commands with the operator's sign-ins, each one a row with its log and a Stop, and Supervised asks before each. Its file tools run in the Copilot SDK's sandbox, with no tokens, keychain, SSH agent or kube config.
 
 ## Built from
 

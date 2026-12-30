@@ -18,20 +18,22 @@ const parsed = (result: unknown): unknown => {
 const field = (value: unknown, key: string): unknown =>
   value && typeof value === "object" && !Array.isArray(value) ? Reflect.get(value, key) : undefined;
 
-/** The job an spi call started, by its result: its id, and how it ended when it ended at once. */
+/** The job a command call started, by its result: its id, and how it ended when it ended at once. */
 export function startedJob(
   args: unknown,
   result: unknown,
-): { jobId: string; argv: string[]; ended?: EndedJob } | undefined {
+): Pick<JobEntry, "jobId" | "argv" | "label" | "ended"> | undefined {
   const value = parsed(result);
   const jobId = field(value, "jobId");
   if (typeof jobId !== "string" || !jobId) return undefined;
   const given = field(args, "argv");
   const argv = Array.isArray(given) ? given.filter((word) => typeof word === "string") : [];
+  const command = field(args, "command");
+  const label = typeof command === "string" ? { label: command } : {};
   const ended = JobEndedSchema.safeParse(value);
-  if (!ended.success || ended.data.jobId !== jobId) return { jobId, argv };
+  if (!ended.success || ended.data.jobId !== jobId) return { jobId, argv, ...label };
   const { result: _, ...summary } = ended.data;
-  return { jobId, argv, ended: summary };
+  return { jobId, argv, ...label, ended: { ...summary, ...label } };
 }
 
 /** When the call that made it came, which a command that waited behind another starts after. */
@@ -73,6 +75,7 @@ export function ledgerJobs(
       threadId,
       jobId: job.jobId,
       argv: job.argv,
+      label: job.label,
     };
     after.set(at, [...(after.get(at) ?? []), row]);
   }

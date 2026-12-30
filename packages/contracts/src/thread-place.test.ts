@@ -198,7 +198,7 @@ describe("the rail", () => {
     expect(
       lines({ scope: "program", journey }).map(({ tone, value, detail }) => [tone, value, detail]),
     ).toEqual([
-      ["fork", "Every fork", "Reads the sweep. Writes go through approvals."],
+      ["fork", "Every fork", "Reads the sweep."],
       ["warn", "Merge PR #273", "partition · into main"],
       ["ok", "PR #273 merged", "partition · into main · @7"],
       ["off", "PR #273 still open", "partition · you declined"],

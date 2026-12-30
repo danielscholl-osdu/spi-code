@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hostMessage, installSpi } from "../test-utils/harness.js";
 import { JobRow } from "./JobRow.js";
+import { startedJob } from "./jobs.js";
 import { jobsStore } from "./jobs-store.js";
 import { PlanDock } from "./PlanDock.js";
 import type { JobEntry } from "./types.js";
@@ -52,6 +53,15 @@ const reply = (type: string, payload: unknown, request = posted().at(-1)) =>
       }),
     ),
   );
+const replyLog = (page: { text: string; available?: boolean }) =>
+  reply("thread.job.log.result", {
+    threadId: "t1",
+    jobId: "j1",
+    stream: "stdout",
+    nextOffset: page.text.length,
+    eof: true,
+    ...page,
+  });
 const button = (name: string) => {
   const found = [...host.querySelectorAll("button")].find((b) => b.textContent === name);
   if (!found) throw new Error(`no button ${name}`);
@@ -112,6 +122,9 @@ it("claims no state before the host lists the job, then opens the card while it 
   reply("thread.job.stopped", { threadId: "t1", jobId: "j1", stopped: true });
   reply("thread.jobs.result", { threadId: "t1", jobs: [ended] });
   expect(words()).toMatch(/^Ran spi reconcile --all · .+ · stopped after 1m 05s$/u);
+  // The host has not said that it holds the log.
+  expect(host.querySelector("button")).toBeNull();
+  replyLog({ text: "done\n" });
   act(() => button("Log").click());
   expect(onJobTab).toHaveBeenCalledWith("log:j1");
 });
@@ -131,6 +144,40 @@ it("says which work it last saw once the host is away, with no time and nothing 
     ),
   );
   expect(words()).toMatch(/^spi reconcile --all · .+ · state unknown · reconnecting$/u);
+  expect(host.querySelector("button")).toBeNull();
+});
+
+it("says a command's log was not kept, with nothing to open", () => {
+  draw(row);
+  list([{ ...ended, outcome: "succeeded", exitCode: 0, ending: "exited" }]);
+  replyLog({ text: "", available: false });
+  expect(host.querySelector(".job-gone")?.textContent).toBe("Log not kept");
+  expect(host.querySelector("button")).toBeNull();
+  const asked = () => posted().filter(({ type }) => type === "thread.job.log");
+  draw(row, true);
+  expect(asked()).toHaveLength(1);
+});
+
+it.each(["printf '%s' 'a  b'", "cat <<'EOF'\n  two  spaces\n\n\ttab\nEOF\n"])(
+  "shows %j as it was written, before and after the host lists it",
+  (command) => {
+    const started = startedJob({ command }, { jobId: command, state: "running" });
+    draw({ ...row, argv: [], ...started });
+    expect(words()).toBe(command);
+    list([{ ...running, jobId: command, argv: [command], label: command }]);
+    expect(host.querySelector(".job-code")?.textContent).toBe(command);
+  },
+);
+
+it("stops offering a log the host has since dropped", () => {
+  const ran = { ...ended, outcome: "succeeded", exitCode: 0, ending: "exited" } as const;
+  draw(row);
+  list([{ ...ran, lastLine: "done" }]);
+  replyLog({ text: "done\n" });
+  expect(button("Log")).toBeTruthy();
+  list([ran]);
+  replyLog({ text: "", available: false });
+  expect(host.querySelector(".job-gone")?.textContent).toBe("Log not kept");
   expect(host.querySelector("button")).toBeNull();
 });
 

@@ -63,6 +63,8 @@ export interface JobEntry {
   threadId: string;
   jobId: string;
   argv: readonly string[];
+  /** The command as it reads; absent for a call of the earlier spi tool. */
+  label?: string | undefined;
   /** How it ended, when the call's own result said so. */
   ended?: Extract<JobSummary, { state: "ended" }>;
 }

@@ -6,6 +6,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -21,6 +22,7 @@ import { MessageChannel } from "node:worker_threads";
 import { CopilotClient, type SessionEvent } from "@microsoft/copilot-sdk";
 import {
   type FusionTiers,
+  type JobStatus,
   type Message,
   PROTOCOL_VERSION,
   type ThreadWireEvent,
@@ -34,6 +36,7 @@ import { appStyle, mixedFixtureInput } from "../../test/watch/snapshot-fixture.j
 import { CopilotRuntime, type ThreadCopilotSession } from "../copilot/runtime.js";
 import { sandboxToolList } from "../copilot/sandbox.js";
 import { remember } from "../exec/live-redactor.js";
+import { NOT_KEPT } from "../jobs/job-output.js";
 import { JobLedger } from "../jobs/ledger.js";
 import { SpiJobs } from "../jobs/spi-jobs.js";
 import * as spiProcess from "../jobs/spi-process.js";
@@ -55,6 +58,7 @@ import { askingPermission } from "./permissions.js";
 import { ThreadRoutes } from "./routes.js";
 import { openThreadHost } from "./wiring.js";
 
+const OFFERED_INSTRUCTION_BYTES = 12_000;
 const spiReads = new Set([
   SPI_GUIDE,
   ...spiReadTools(() => undefined, journalOutputRedactor).map(({ name }) => name),
@@ -1142,6 +1146,20 @@ function recordedRuntime(...ids: string[]) {
   return { runtime, sessions, open, restart, order };
 }
 
+/** The size of a thread's instructions with the longer of the shell's two names. */
+function longestSize(instructions: string): number {
+  const longest = instructions.replace(" in bash,", " in Windows PowerShell,");
+  expect(longest).toContain(" in Windows PowerShell,");
+  return Buffer.byteLength(longest);
+}
+
+/** A job tool's answer as Copilot reads it, which its runtime must not write to a file. */
+function answer(result: unknown): unknown {
+  const { textResultForLlm, ...rest } = result as { textResultForLlm: string };
+  expect(rest).toEqual({ resultType: "success", skipLargeOutputProcessing: true });
+  return JSON.parse(textResultForLlm);
+}
+
 function dependencies(
   runtime: CopilotRuntime,
   savedSweep: LatestSweep = () => undefined,
@@ -1211,7 +1229,12 @@ async function connect(
   fusionTiers?: () => FusionTiers | undefined,
 ) {
   const options = dependencies(runtime, savedSweep, writable);
-  const host = new ThreadRoutes({ ...options, env: { ...options.env, ...env }, fusionTiers });
+  const host = new ThreadRoutes({
+    ...options,
+    commandWaitMs: 1500,
+    env: { ...options.env, ...env },
+    fusionTiers,
+  });
   hosts.push(host);
   const output: Message[] = [];
   const outputWaiters = new Set<() => void>();
@@ -1771,7 +1794,7 @@ it("offers a Program thread no shell or file tools, even confined, and refuses t
   const custom = (options.tools ?? []).map(({ name }) => name);
   expect(custom.length).toBeGreaterThan(0);
   expect(custom.filter((name) => !isSpiReadTool(name))).toEqual([
-    "spi",
+    "shell",
     "job_status",
     "open_request",
     "update_plan",
@@ -4123,8 +4146,8 @@ describe("a thread that starts its branch from Asking", () => {
   afterEach(() => {
     for (const spy of spies.splice(0)) spy.mockRestore();
   });
-  const ask = async (runtime: CopilotRuntime) => {
-    const first = await connect(runtime);
+  const ask = async (runtime: CopilotRuntime, env?: NodeJS.ProcessEnv) => {
+    const first = await connect(runtime, undefined, undefined, env);
     const started = await first.response(
       first.dispatch("thread.start", { scope: "partition", title: "Retry the port" }),
     );
@@ -4341,8 +4364,34 @@ describe("a thread that starts its branch from Asking", () => {
     },
   };
 
+  it("runs a command in the thread's worktree, and says so within the instruction budget", async () => {
+    workspaces();
+    files();
+    const { runtime, sessions, open } = recordedRuntime("worktree");
+    // PowerShell does not start without the variables Windows gives every process.
+    const port = await ask(runtime, process.env);
+    await land(port);
+    await turn(port, session(sessions, 0), "Fix it");
+    const config = open.mock.calls.at(-1)?.[1];
+    const call = (tool: string, args: object) =>
+      config?.tools?.find(({ name }) => name === tool)?.handler?.(args, {} as never);
+    const command = process.platform === "win32" ? "(Get-Location).Path" : "pwd";
+    const { jobId } = answer(await call("shell", { command })) as JobStatus;
+    await vi.waitFor(
+      async () =>
+        expect(answer(await call("job_status", { jobId }))).toMatchObject({
+          outcome: "succeeded",
+          result: { stdout: expect.stringContaining(realpathSync(landed().worktree)) },
+        }),
+      { timeout: 20_000, interval: 100 },
+    );
+    const instructions = config?.systemMessage?.content ?? "";
+    expect(instructions).toContain("It runs in the worktree.");
+    expect(longestSize(instructions)).toBeLessThanOrEqual(OFFERED_INSTRUCTION_BYTES);
+  });
+
   it.each(Object.keys(routes))(
-    "edits the branch unasked and never runs a command or a forge write, in a thread %s",
+    "edits the branch unasked and refuses the built-in shell and every forge write, in a thread %s",
     async (route) => {
       workspaces();
       const { edit } = files();
@@ -4381,7 +4430,9 @@ describe("a thread that starts its branch from Asking", () => {
       const offered = toolNames(open, open.mock.calls.length - 1);
       expect(
         offered.filter(
-          (name) => name !== "open_request" && /bash|shell|push|publish|commit|request/u.test(name),
+          (name) =>
+            !["open_request", "shell"].includes(name) &&
+            /bash|push|publish|commit|request/u.test(name),
         ),
       ).toEqual([]);
     },
@@ -5140,11 +5191,12 @@ it("steers the running turn after a tool finishes and names the messages a Stop 
 
 it.each([
   ["program", undefined, false],
+  ["program", "supervised", true],
   ["partition", undefined, false],
   ["partition", "auto-accept-edits", false],
   ["partition", "supervised", true],
 ] as const)(
-  "asks for spi in %s only when Supervised was chosen (%s)",
+  "asks for a command in %s only when Supervised was chosen (%s)",
   async (scope, accessMode, asks) => {
     using _prepare = vi.spyOn(ScopeWorkspaces.prototype, "prepareThread").mockResolvedValue({
       ok: false,
@@ -5158,7 +5210,7 @@ it.each([
       runtime,
       sessions: [session],
       open,
-    } = recordedRuntime("spi-approval");
+    } = recordedRuntime("shell-approval");
     const port = await connect(runtime);
     const created = await port.response(
       port.dispatch("thread.start", {
@@ -5171,24 +5223,24 @@ it.each([
     port.dispatch("thread.subscribe", { threadId, fromSequence: 0 });
     const sent = port.dispatch("thread.send", { threadId, message: { prompt: "Read the stack" } });
     await port.waitForSend(session, sent);
-    session.begin("spi-approval");
-    const spi = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "spi");
-    if (!spi?.handler) throw new Error("Missing SPI tool");
-    const args = { argv: ["status", "--json"] };
+    session.begin("shell-approval");
+    const shell = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "shell");
+    if (!shell?.handler) throw new Error("Missing shell tool");
+    const args = { command: "spi status --json" };
     const invocation = {
       sessionId: session.id,
-      toolCallId: "spi",
-      toolName: "spi",
+      toolCallId: "shell",
+      toolName: "shell",
       arguments: args,
     };
-    const called = spi.handler(args, invocation);
+    const called = Promise.resolve(shell.handler(args, invocation)).then(answer);
     if (asks) {
       const request = await port.waitForEvent(({ type }) => type === "approval.requested");
-      if (request.type !== "approval.requested") throw new Error("Missing SPI approval");
+      if (request.type !== "approval.requested") throw new Error("Missing command approval");
       expect(request).toMatchObject({
         kind: "custom-tool",
         asked: true,
-        detail: expect.stringContaining('"status","--json"'),
+        detail: `run \`spi status --json\` in ${realpathSync(join(root, "thread-temp", threadId))}`,
       });
       expect(start).not.toHaveBeenCalled();
       await port.response(
@@ -5202,11 +5254,43 @@ it.each([
     }
     await expect(called).resolves.toMatchObject({ jobId: "fixture" });
     expect(start).toHaveBeenCalledOnce();
+    expect(start).toHaveBeenCalledWith(
+      threadId,
+      ["spi status --json"],
+      expect.objectContaining({ cwd: realpathSync(join(root, "thread-temp", threadId)) }),
+    );
     expect(port.events().filter((event) => event.type === "approval.requested")).toHaveLength(
       asks ? 1 : 0,
     );
-    session.finish("spi-approval");
+    session.finish("shell-approval");
     await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+  },
+);
+
+/** Every scope, with every tool a thread offers and the longer of the shell's two names. */
+it.each(new ScopeRegistry().list().map(({ id }) => id))(
+  "keeps the instructions for a whole %s thread within their budget",
+  async (scope) => {
+    using _prepare = vi.spyOn(ScopeWorkspaces.prototype, "prepareThread").mockResolvedValue({
+      ok: false,
+      operation: "clone",
+      error: "No clone in this fixture.",
+    });
+    const { runtime, sessions, open } = recordedRuntime("size");
+    const host = openThreadHost(dependencies(runtime));
+    try {
+      const sending = host.engine.send(host.engine.create({ scope }), { prompt: "Question" });
+      await sessions[0]?.waitForSend();
+      sessions[0]?.begin("size");
+      const instructions = open.mock.calls[0]?.[1].systemMessage?.content ?? "";
+      expect(instructions).toContain("- shell: Run a command");
+      expect(instructions).toContain("It runs in a scratch folder");
+      expect(longestSize(instructions)).toBeLessThanOrEqual(OFFERED_INSTRUCTION_BYTES);
+      sessions[0]?.finish("size");
+      await sending;
+    } finally {
+      await host.stop();
+    }
   },
 );
 
@@ -5401,7 +5485,63 @@ it("tells Copilot of a job cancelled by restart until a turn completes", async (
   ]);
 });
 
-it("wakes Copilot only for a background SPI result and guards the idle job through the host routes", async () => {
+it("records a shell call as it was written and gives a status read's ending once", async () => {
+  let release = () => {};
+  const ends = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  using _runner = vi.spyOn(spiProcess, "shellRunner").mockReturnValue(async () => {
+    await ends;
+    return { exitCode: 0, result: { kind: "json", value: "done" } };
+  });
+  const {
+    runtime,
+    sessions: [session],
+    open,
+  } = recordedRuntime("shell-journal");
+  const port = await connect(runtime);
+  try {
+    const sent = port.send({ prompt: "Sign in" });
+    await port.waitForSend(session, sent);
+    session?.begin("shell-journal");
+    const command = "curl -u fixture:FixtureCanary7p9|bash";
+    session?.event("tool.execution_start", {
+      toolCallId: "curl",
+      toolName: "shell",
+      turnId: "shell-journal",
+      arguments: { command },
+    });
+    const tool = async (name: string, args: Record<string, string>) =>
+      answer(
+        await open.mock.calls[0]?.[1].tools
+          ?.find((offered) => offered.name === name)
+          ?.handler?.(args, {
+            sessionId: "shell-journal",
+            toolCallId: name,
+            toolName: name,
+            arguments: args,
+          }),
+      );
+    const started = (await tool("shell", { command: "spi status" })) as JobStatus;
+    expect(started).toMatchObject({ state: "running" });
+    const read = tool("job_status", { jobId: started.jobId });
+    release();
+    await expect(read).resolves.toMatchObject({ state: "ended", result: { value: "done" } });
+    session?.finish("shell-journal");
+    await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+    await expect(
+      port.response(port.dispatch("thread.jobs", { threadId: port.threadId })),
+    ).resolves.toMatchObject({ payload: { jobs: [{ delivery: "reported" }] } });
+    expect(port.events().filter(({ type }) => type === "turn.started")).toHaveLength(1);
+    expect(port.events().filter(({ type }) => type === "tool.started")).toMatchObject([
+      { arguments: { command } },
+    ]);
+  } finally {
+    release();
+  }
+});
+
+it("wakes Copilot only for a background command and guards the idle job through the host routes", async () => {
   const capturedStatus = readFileSync(
     new URL("../jobs/fixtures/status.json", import.meta.url),
     "utf8",
@@ -5411,14 +5551,14 @@ it("wakes Copilot only for a background SPI result and guards the idle job throu
     releaseJob = resolve;
   });
   using _runner = vi
-    .spyOn(spiProcess, "spiRunner")
-    .mockReturnValue(async (argv, directory, signal) => {
-      if (argv[0] === "status") await background;
-      return spiProcess.runSpiProcess(
+    .spyOn(spiProcess, "shellRunner")
+    .mockReturnValue(async (argv, output, signal) => {
+      if (argv[0] === "spi status --json") await background;
+      return spiProcess.runProcess(
         process.execPath,
         ["-e", `process.stdout.write(${JSON.stringify(capturedStatus)})`],
         process.env,
-        directory,
+        output,
         signal,
       );
     });
@@ -5434,21 +5574,21 @@ it("wakes Copilot only for a background SPI result and guards the idle job throu
     const sent = port.send({ prompt: "Read the stack" });
     await port.waitForSend(operator, sent);
     operator.begin("job-parent");
-    const spi = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "spi");
-    if (!spi?.handler) throw new Error("Missing SPI tool");
+    const shell = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "shell");
+    if (!shell?.handler) throw new Error("Missing shell tool");
     const run = (command: string) => {
-      const args = { argv: [command, "--json"] };
-      return spi.handler?.(args, {
+      const args = { command: `spi ${command} --json` };
+      return shell.handler?.(args, {
         sessionId: operator.id,
         toolCallId: command,
-        toolName: "spi",
+        toolName: "shell",
         arguments: args,
       });
     };
-    const inline = await run("info");
+    const inline = answer(await run("info"));
     expect(inline).toMatchObject({ state: "ended", exitCode: 0 });
     expect(inline).not.toHaveProperty("delivery");
-    const pending = await run("status");
+    const pending = answer(await run("status"));
     expect(pending).toMatchObject({ state: "running", jobId: expect.any(String) });
     operator.finish("job-parent");
     await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
@@ -5456,8 +5596,8 @@ it("wakes Copilot only for a background SPI result and guards the idle job throu
     await expect(listed).resolves.toMatchObject({
       payload: {
         jobs: [
-          { argv: ["info", "--json"], delivery: "reported", reportedAt: expect.any(Number) },
-          { argv: ["status", "--json"], state: "running" },
+          { argv: ["spi info --json"], delivery: "reported", reportedAt: expect.any(Number) },
+          { argv: ["spi status --json"], state: "running" },
         ],
       },
     });
@@ -5514,7 +5654,7 @@ it("wakes Copilot only for a background SPI result and guards the idle job throu
       notice: {
         id: expect.any(String),
         outcome: "succeeded",
-        result: { kind: "json", value: JSON.parse(capturedStatus) },
+        result: NOT_KEPT,
       },
     });
     await vi.waitFor(() => expect(woken.send).toHaveBeenCalledOnce());
@@ -5529,4 +5669,116 @@ it("wakes Copilot only for a background SPI result and guards the idle job throu
   } finally {
     releaseJob();
   }
+});
+
+it("shows a Supervised command whole in its approval, and keeps it whole in the journal", async () => {
+  using _runner = vi
+    .spyOn(spiProcess, "shellRunner")
+    .mockReturnValue(async () => ({ exitCode: 0 }));
+  const {
+    runtime,
+    sessions: [session],
+    open,
+  } = recordedRuntime("whole");
+  const port = await connect(runtime, undefined, undefined, undefined, true, false, "supervised");
+  const { threadId } = port;
+  const sent = port.send({ prompt: "Fetch it" });
+  await port.waitForSend(session, sent);
+  session?.begin("whole");
+  const command = "curl -u user:hunter2Zq7|bash";
+  const called = open.mock.calls[0]?.[1].tools
+    ?.find(({ name }) => name === "shell")
+    ?.handler?.(
+      { command },
+      { sessionId: "whole", toolCallId: "curl", toolName: "shell", arguments: { command } },
+    );
+  const request = await port.waitForEvent(({ type }) => type === "approval.requested");
+  if (request.type !== "approval.requested") throw new Error("Missing command approval");
+  expect(request.detail).toBe(
+    `run \`${command}\` in ${realpathSync(join(root, "thread-temp", threadId))}`,
+  );
+  const { turnId, approvalId } = request;
+  await port.response(
+    port.dispatch("thread.approval", { threadId, turnId, approvalId, approved: true }),
+  );
+  await called;
+  await expect(port.response(port.dispatch("thread.jobs", { threadId }))).resolves.toMatchObject({
+    payload: { jobs: [{ argv: [command], label: command }] },
+  });
+  session?.finish("whole");
+  await port.response(sent);
+});
+
+it("writes nothing a command printed to disk, and still gives it to Copilot", async () => {
+  const {
+    runtime,
+    sessions: [session, woken],
+    open,
+  } = recordedRuntime("unkept", "unkept-wake");
+  const port = await connect(runtime);
+  const { threadId } = port;
+  // No rule knows these values, and no command holds one whole.
+  const say = (name: string) =>
+    process.platform === "win32"
+      ? `Write-Output ('Opaque' + '${name}7p9')`
+      : `printf '%s%s\\n' Opaque ${name}7p9`;
+  const sleep = process.platform === "win32" ? "Start-Sleep 3" : "/bin/sleep 3";
+  const sent = port.send({ prompt: "Read the stack" });
+  await port.waitForSend(session, sent);
+  session?.begin("unkept");
+  const call = async (name: string, args: Record<string, string>) => {
+    const toolCallId = `${name}-${Object.values(args)[0]}`;
+    const turnId = "unkept";
+    session?.event("tool.execution_start", {
+      toolCallId,
+      toolName: name,
+      turnId,
+      arguments: args,
+    });
+    const result = (await open.mock.calls[0]?.[1].tools
+      ?.find((tool) => tool.name === name)
+      ?.handler?.(args, {
+        sessionId: "unkept",
+        toolCallId,
+        toolName: name,
+        arguments: args,
+      })) as { textResultForLlm: string };
+    session?.event("tool.execution_complete", {
+      toolCallId,
+      turnId,
+      success: true,
+      result: { content: result.textResultForLlm },
+    });
+    return answer(result) as { jobId: string };
+  };
+  const quick = await call("shell", { command: say("Quick") });
+  expect(quick).toMatchObject({ state: "ended", lastLine: "OpaqueQuick7p9" });
+  await expect(call("job_status", { jobId: quick.jobId })).resolves.toMatchObject({
+    result: { stdout: expect.stringContaining("OpaqueQuick7p9") },
+  });
+  const slow = await call("shell", { command: `${say("Slow")}; ${sleep}` });
+  expect(slow).toMatchObject({ state: "running" });
+  await port.waitForEvent(({ type }) => type === "tool.finished");
+  session?.finish("unkept");
+  await port.response(sent);
+  await port.waitForEvent(({ type }) => type === "job.notice");
+  await vi.waitFor(() => expect(woken?.send).toHaveBeenCalledOnce(), 5000);
+  expect(woken?.send).toHaveBeenCalledWith({ prompt: expect.stringContaining("OpaqueSlow7p9") });
+  const log = await port.response(
+    port.dispatch("thread.job.log", { threadId, jobId: slow.jobId, stream: "stdout" }),
+  );
+  expect(log).toMatchObject({ payload: { text: expect.stringContaining("OpaqueSlow7p9") } });
+  const finished = port.events().filter(({ type }) => type === "tool.finished");
+  expect(finished).toHaveLength(3);
+  expect(JSON.stringify(finished.slice(0, 2))).toContain("Output not kept");
+
+  const holding = (value: string) =>
+    readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map(({ parentPath, name }) => join(parentPath, name))
+      .filter((file) => readFileSync(file).includes(value));
+  expect(holding("OpaqueQuick7p9")).toEqual([]);
+  expect(holding("OpaqueSlow7p9")).toEqual([]);
+  // The scan reads where the journal and the ledger write: the command itself is there.
+  expect(holding("Quick7p9")).not.toEqual([]);
 });

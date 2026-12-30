@@ -26,7 +26,7 @@ import {
 import { z } from "zod";
 import { CopilotRuntime, type RuntimeOptions } from "./copilot/runtime.js";
 import { clearStaleWindowsPackages } from "./copilot/windows-packages.js";
-import { captureLoginShellPath, LoginPath } from "./env/shell-environment.js";
+import { captureLoginShellPath, LoginPath, mergePaths } from "./env/shell-environment.js";
 import { onGhProcess } from "./exec/gh-processes.js";
 import { HostExec } from "./exec/host-exec.js";
 import { remember, rememberEnvironment } from "./exec/live-redactor.js";
@@ -343,10 +343,14 @@ export function startHost(options: HostOptions) {
     env,
     scopes,
     savedSweep: watch.savedSweep,
-    spiPath: async () => {
-      if (stub) throw new Error("The spi CLI is unavailable in stub mode.");
+    commandPath: async () => {
+      if (stub) throw new Error("Commands are unavailable in stub mode.");
       await loginPath.ready();
-      return loginPath.path;
+      const installer = await toolInstaller().catch(() => undefined);
+      const bins = await Promise.all(
+        ["gh", "glab"].map((tool) => installer?.binDir(tool).catch(() => undefined)),
+      );
+      return mergePaths(platform, loginPath.path, ...bins);
     },
     requestSweep: () => setup.requestSweep({ now: true }),
     git: memo(async () => {

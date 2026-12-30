@@ -27,7 +27,7 @@ import {
   sandboxFailureMessage,
 } from "../copilot/sandbox.js";
 import { isSandboxProofBlocked, sandboxRecoveryMessage } from "../copilot/thread-session.js";
-import { OPEN_REQUEST } from "../tools/tool-names.js";
+import { JOB_STATUS, OPEN_REQUEST, SHELL } from "../tools/tool-names.js";
 import { isTokenRefused, trackTurn } from "./events.js";
 import { askingPermission } from "./permissions.js";
 
@@ -60,7 +60,7 @@ type Lease = {
 const TOKEN_REPLACED = "GitHub replaced the token while Copilot was working. Send again.";
 
 const NO_FOLDER =
-  "This thread has no folder, so Copilot has no file, write or shell tools. It reads through SPI tools.";
+  "This thread has no repository folder, so Copilot has no file tools. It has SPI tools, and `shell` runs in the thread's scratch folder.";
 
 function record(events: RuntimeEvents, name: string, result: JsonValue) {
   const callId = randomUUID();
@@ -327,7 +327,14 @@ export class CopilotThreadAdapter implements ThreadRuntime<Tool> {
             )
               throw new Error("The worktree's sandbox could not be proven. Use the changes bar.");
             const result = await active.handler(args, invocation);
-            return this.modelRedactor.value(z.json().parse(result));
+            const shown = this.modelRedactor.value(z.json().parse(result));
+            if (tool.name !== SHELL && tool.name !== JOB_STATUS) return shown;
+            // Copilot would write a long result to a temporary file.
+            return {
+              resultType: "success",
+              textResultForLlm: JSON.stringify(shown),
+              skipLargeOutputProcessing: true,
+            };
           } catch (error) {
             return {
               resultType: "failure",

@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { JobStream, JobSummary } from "@spi-code/contracts";
+import { type JobStream, type JobSummary, LOG_NOT_KEPT } from "@spi-code/contracts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useNow } from "../../components/evidence/useNow.js";
@@ -168,10 +168,12 @@ function OpenLog({ job }: { job: JobSummary }) {
   ];
   const streams = both.filter(({ log }) => log?.text);
   const gone = both.filter(({ log }) => log?.gone);
-  const missing = `Log not available${gone.length === 1 ? ` for ${gone[0]?.label}` : ""}`;
+  const missing = running
+    ? `Log not available${gone.length === 1 ? ` for ${gone[0]?.label}` : ""}`
+    : LOG_NOT_KEPT;
   const quiet =
     standing === "not_available"
-      ? `${missing}. ${running ? "SPI Code keeps trying to read it." : "SPI Code no longer has it."}`
+      ? `${missing}${running ? ". SPI Code keeps trying to read it." : ""}`
       : QUIET[standing];
 
   const box = useRef<HTMLDivElement>(null);

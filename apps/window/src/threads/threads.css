@@ -156,7 +156,7 @@
 .thread-confirm-end > .thread-bar-words { flex: 1 1 200px; }
 .thread-ask { flex-wrap: wrap; padding: 11px 14px; border-color: var(--accent); background: var(--surface); }
 .thread-ask-words { flex: 1 1 300px; min-width: 0; display: grid; gap: 1px; white-space: normal; }
-.thread-ask-words > b { color: var(--text-strong); font-weight: 600; }
+.thread-ask-words > b { max-height: 220px; overflow: auto; color: var(--text-strong); font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
 .thread-ask-words a { color: var(--accent-text); text-underline-offset: 2px; }
 .thread-ask-facts { overflow-wrap: anywhere; color: var(--text-muted); font-size: var(--text-sm); }
 .thread-ask-facts .thread-quiet { color: var(--accent-text); }

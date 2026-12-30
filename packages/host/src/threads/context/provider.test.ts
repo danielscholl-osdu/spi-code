@@ -126,7 +126,7 @@ describe("scope instructions", () => {
   it("tells a thread without change tools that the Rollout page sends", () => {
     const instructions = prepare("environment");
     expect(instructions).toContain(
-      "Program operations (sync, merge) are not offered to you. When the operator asks to sync or merge a template change, say that the Rollout page sends it. That is not a reason to use a forge by hand, and you never claim the action was taken.",
+      "Program operations (sync, merge) are not offered to you: say that the Rollout page sends a template change. Never do it by hand or claim it was done.",
     );
     expect(instructions).not.toContain("You have no sign-in");
     expect(instructions).not.toContain("Offered program operations");
