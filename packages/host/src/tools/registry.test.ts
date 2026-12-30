@@ -31,7 +31,7 @@ describe("appendix A session boundary", () => {
   it("offers every appendix name exactly once, at its tier, preloaded and custom-only", async () => {
     const config = createStubSessionConfig(allow);
     const unique = [...new Map(expected.map((tool) => [tool.name, tool])).values()];
-    expect(unique.length).toBeGreaterThan(40);
+    expect(unique.length).toBeGreaterThan(35);
     expect(config.registry.map(({ name, tier }) => ({ name, tier }))).toEqual(unique);
     expect(new Set(config.tools.definitions.map((tool) => tool.name)).size).toBe(
       config.tools.definitions.length,
@@ -76,7 +76,6 @@ describe("appendix A session boundary", () => {
       await expect(session.callTool(name, {})).rejects.toThrow("not available");
     }
     for (const [name, args] of [
-      ["stack_reconcile", { variant: "suspend" }],
       ["k8s_get", { resource: "secrets" }],
       ["merge_pr", { kind: "cascade" }],
       ["run_command", { command: "git push" }],
@@ -88,19 +87,14 @@ describe("appendix A session boundary", () => {
   it("labels the stubs with their PRD shipping milestone", () => {
     const m6 = new Set([
       "mr_diff",
-      "stack_status",
-      "stack_info",
       "flux_state",
       "pod_logs",
       "k8s_get",
       "az_show",
+      "job_status",
+      "spi",
       "open_upstream_mr",
       "dispatch_env_reset",
-      "stack_reconcile",
-      "maintenance_set",
-      "maintenance_clear",
-      "service_pin",
-      "service_reset",
     ]);
     for (const tool of APPENDIX_A_TOOLS) {
       const milestone = m6.has(tool.name)

@@ -2,10 +2,12 @@
 // SPDX-License-Identifier: MIT
 
 import { z } from "zod";
+import { JobMessageSchema } from "./jobs.js";
 import { ModelCatalogSchema, ThreadMessageSchema } from "./threads.js";
 import { PROTOCOL_VERSION, WatchMessageSchema } from "./watch/messages.js";
 
 export * from "./cards.js";
+export * from "./jobs.js";
 export * from "./rollout-page.js";
 export * from "./threads.js";
 export { timeUnit, type WhenOptions, when } from "./time.js";
@@ -109,6 +111,7 @@ export const MessageSchema = z.discriminatedUnion("type", [
   }),
   ...WatchMessageSchema.options,
   ...ThreadMessageSchema.options,
+  ...JobMessageSchema.options,
 ]);
 
 export type Message = z.infer<typeof MessageSchema>;

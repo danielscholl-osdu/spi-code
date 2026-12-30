@@ -16,6 +16,7 @@ const HIDES: Record<string, number> = {
   "apps/desktop/src/updates/install.ts": 1,
   "packages/host/src/env/shell-environment.ts": 1,
   "packages/host/src/exec/host-exec.ts": 2,
+  "packages/host/src/jobs/spi-process.ts": 1,
   "packages/host/src/scopes/git.ts": 1,
   "packages/tools/src/git/installer.ts": 1,
   "packages/tools/src/installer.ts": 2,

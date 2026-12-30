@@ -263,7 +263,7 @@ function deniedReason(
   if (request.kind === "write" && writeDiff(request) === undefined)
     return "This edit has no diff to show for approval.";
   if (request.kind === "shell")
-    return "Commands are not offered in threads yet. Use the host actions instead.";
+    return "Shell access is unavailable. Use an offered tool or a host action.";
   if (request.kind === "read") return "The requested path is not an approved read path.";
   if (request.kind === "custom-tool") return "This SPI tool is not offered in this turn.";
   return `Permission kind ${request.kind} is not allowed.`;

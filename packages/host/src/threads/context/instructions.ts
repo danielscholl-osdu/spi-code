@@ -5,8 +5,10 @@ import { branchOf } from "@spi-code/contracts";
 import type { ThreadDefinition } from "@spi-code/threads";
 import type { Scope } from "../../scopes/registry.js";
 import {
+  JOB_STATUS,
   READ_RUN_LOG,
   ROLLOUT_STATUS,
+  SPI,
   START_BRANCH,
   type ToolTier,
 } from "../../tools/tool-names.js";
@@ -22,11 +24,11 @@ const LANDS_IN: Record<Scope["kind"], string> = {
   program:
     "Lands in: Asking only. A program thread reads across every repository and changes no code. When an answer needs a code change, name the service, Template or Environment it belongs in; the operator continues it in a child thread there.",
   service:
-    "Lands in: Asking (read only, no branch); Fork · main (a spi/ branch from origin/main, a draft pull request into main); Fork · fork_integration (a spi/ branch from origin/fork_integration, a draft pull request into fork_integration); Upstream (a branch from upstream's default branch, a draft merge request on GitLab). Provider and Azure code the fork owns, and the fork's workflows, land on the fork. Shared OSDU code lands Upstream: an upstream change to fork-owned code never arrives by sync and is a port.",
+    "Lands in: Asking (file reads, no branch); Fork · main (a spi/ branch from origin/main, a draft pull request into main); Fork · fork_integration (a spi/ branch from origin/fork_integration, a draft pull request into fork_integration); Upstream (a branch from upstream's default branch, a draft merge request on GitLab). Provider and Azure code the fork owns, and the fork's workflows, land on the fork. Shared OSDU code lands Upstream: an upstream change to fork-owned code never arrives by sync and is a port.",
   template:
-    "Lands in: Asking (read only), or main (a spi/ branch from origin/main, a draft pull request into main). Every fork adopts the template's workflows from here.",
+    "Lands in: Asking (file reads), or main (a spi/ branch from origin/main, a draft pull request into main). Every fork adopts the template's workflows from here.",
   environment:
-    "Lands in: Asking (read only), or main (a spi/ branch from origin/main, a draft pull request into main).",
+    "Lands in: Asking (file reads), or main (a spi/ branch from origin/main, a draft pull request into main).",
 };
 
 const LANDED: Record<NonNullable<ReturnType<typeof branchOf>>["target"], string> = {
@@ -68,7 +70,7 @@ export function scopeInstructions(
   const changes = tools.filter(({ tier }) => tier === "Change" || tier === "Consequential");
   const authority =
     scope.kind === "program"
-      ? "You write only through the cards offered and the operator decides each card. You have no file, write or shell tools."
+      ? "You have no file tools in this thread."
       : `${
           branch
             ? "This thread is on its own branch, and your folder is its worktree. When the operator asks for a change, edit the files here; SPI Code asks the operator first when they chose to approve each edit."
@@ -77,9 +79,9 @@ export function scopeInstructions(
                   ? ` When the operator asks for a change to files here, that is consent to a branch: call ${START_BRANCH}, then end your turn; SPI Code continues you in the new worktree. A change that belongs Upstream or in fork_integration is the operator's to place with the Lands in chip; say so instead.`
                   : ""
               }`
-        } You have no command tool: say which command the operator should run. You do not commit, push or open a request; the operator does that from the changes bar above the composer.`;
+        } You do not commit, push or open a request; the operator does that from the changes bar above the composer.`;
   const programOperations = changes.length
-    ? `Offered program operations: ${changes.map(({ name }) => name).join(", ")}. Calling one raises a card for the operator to decide; it does not take the action.`
+    ? `Program operations that raise a card for the operator: ${changes.map(({ name }) => name).join(", ")}.`
     : "Program operations (sync, merge) are not offered to you. When the operator asks to sync or merge a template change, say that the Rollout page sends it. That is not a reason to use a forge by hand, and you never claim the action was taken.";
   const offers = (tool: string) => tools.some(({ name }) => name === tool);
   const failedRuns = offers(READ_RUN_LOG)
@@ -94,7 +96,7 @@ export function scopeInstructions(
       : undefined;
   const toolLines = tools.length
     ? [
-        "SPI tools read SPI Code's last saved sweep. Answer program questions from them before re-reading GitHub or GitLab. Each says when the sweep read it; give that time with the answer. An area marked not read is unknown, never zero or empty.",
+        "The saved-sweep tools read SPI Code's last saved sweep. Answer program questions from them before re-reading GitHub or GitLab. Each says when the sweep read it; give that time with the answer. An area marked not read is unknown, never zero or empty.",
         ...tools.map(({ name, description }) => `- ${name}: ${description}`),
       ]
     : ["No SPI tools are offered in this thread; say so when a question needs the sweep."];
@@ -121,7 +123,12 @@ export function scopeInstructions(
           ].join("\n"),
         ]
       : []),
-    `Authority: ${authority} ${programOperations}`,
+    `Authority: ${authority} ${programOperations} Shell access is unavailable.`,
+    ...(offers(SPI)
+      ? [
+          `Use ${SPI} for the installed spi CLI on the operator's stack. Learn the CLI with spi --help or spi <command> --help. Supply the arguments as an array, starting after spi. The host asks before each call only with Supervised on. When a call returns a job ID, ${JOB_STATUS} reads its state and result.`,
+        ]
+      : []),
     ...(failedRuns ? [failedRuns] : []),
     ...(templateRollout ? [templateRollout] : []),
     ...(scope.kind === "program"

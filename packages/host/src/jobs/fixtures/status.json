@@ -1,0 +1,36 @@
+{
+  "apiVersion": "fixture",
+  "ready": true,
+  "deployable": true,
+  "reason": null,
+  "suspended": false,
+  "maintenance": false,
+  "kustomizations": {
+    "total": 30,
+    "ready": 30,
+    "notReady": []
+  },
+  "environment": {
+    "name": "fixture",
+    "stackVersion": "fixture",
+    "resolvedCommit": "fixture",
+    "profile": "fixture",
+    "deployedAt": "fixture",
+    "cliVersion": "fixture",
+    "running": {
+      "version": "fixture",
+      "release": "fixture",
+      "ref": "fixture",
+      "commit": "fixture",
+      "converged": true
+    }
+  },
+  "images": {
+    "branch": "fixture",
+    "resolvedAt": "fixture",
+    "count": 18,
+    "pinnedServices": [],
+    "pins": {}
+  },
+  "baseUrl": "fixture"
+}

@@ -34,6 +34,8 @@ import { appStyle, mixedFixtureInput } from "../../test/watch/snapshot-fixture.j
 import { CopilotRuntime, type ThreadCopilotSession } from "../copilot/runtime.js";
 import { sandboxToolList } from "../copilot/sandbox.js";
 import { remember } from "../exec/live-redactor.js";
+import { JobLedger } from "../jobs/ledger.js";
+import { SpiJobs } from "../jobs/spi-jobs.js";
 import { attachHostPort } from "../process/port.js";
 import { WatchRoutes, watchFleet } from "../process/routes.js";
 import { PrivilegedGit } from "../scopes/git.js";
@@ -1765,7 +1767,12 @@ it("offers a Program thread no shell or file tools, even confined, and refuses t
   if (!workspace || !options) throw new Error("No session was opened");
   const custom = (options.tools ?? []).map(({ name }) => name);
   expect(custom.length).toBeGreaterThan(0);
-  expect(custom.filter((name) => !isSpiReadTool(name))).toEqual(["rollout_status", "read_run_log"]);
+  expect(custom.filter((name) => !isSpiReadTool(name))).toEqual([
+    "spi",
+    "job_status",
+    "rollout_status",
+    "read_run_log",
+  ]);
   expect(sandboxToolList(custom, sandbox, workspace)).toEqual(
     custom.map((name) => `custom:${name}`),
   );
@@ -4784,4 +4791,106 @@ it("steers the running turn after a tool finishes and names the messages a Stop 
   expect(events.filter(({ type }) => type === "turn.model")).toEqual([
     expect.objectContaining({ model: "gpt-fixture" }),
   ]);
+});
+
+it.each([
+  ["program", undefined, false],
+  ["partition", undefined, false],
+  ["partition", "auto-accept-edits", false],
+  ["partition", "supervised", true],
+] as const)(
+  "asks for spi in %s only when Supervised was chosen (%s)",
+  async (scope, accessMode, asks) => {
+    using _prepare = vi.spyOn(ScopeWorkspaces.prototype, "prepareThread").mockResolvedValue({
+      ok: false,
+      operation: "clone",
+      error: "No clone in this fixture.",
+    });
+    using start = vi
+      .spyOn(SpiJobs.prototype, "start")
+      .mockResolvedValue({ jobId: "fixture", state: "running" });
+    const {
+      runtime,
+      sessions: [session],
+      open,
+    } = recordedRuntime("spi-approval");
+    const port = await connect(runtime);
+    const created = await port.response(
+      port.dispatch("thread.start", {
+        scope,
+        ...(accessMode === undefined ? {} : { accessMode }),
+      }),
+    );
+    if (created.type !== "thread.started" || !session) throw new Error("Missing thread");
+    const { threadId } = created.payload;
+    port.dispatch("thread.subscribe", { threadId, fromSequence: 0 });
+    const sent = port.dispatch("thread.send", { threadId, message: { prompt: "Read the stack" } });
+    await port.waitForSend(session, sent);
+    session.begin("spi-approval");
+    const spi = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "spi");
+    if (!spi?.handler) throw new Error("Missing SPI tool");
+    const args = { argv: ["status", "--json"] };
+    const invocation = {
+      sessionId: session.id,
+      toolCallId: "spi",
+      toolName: "spi",
+      arguments: args,
+    };
+    const called = spi.handler(args, invocation);
+    if (asks) {
+      const request = await port.waitForEvent(({ type }) => type === "approval.requested");
+      if (request.type !== "approval.requested") throw new Error("Missing SPI approval");
+      expect(request).toMatchObject({
+        kind: "custom-tool",
+        asked: true,
+        detail: expect.stringContaining('"status","--json"'),
+      });
+      expect(start).not.toHaveBeenCalled();
+      await port.response(
+        port.dispatch("thread.approval", {
+          threadId,
+          turnId: request.turnId,
+          approvalId: request.approvalId,
+          approved: true,
+        }),
+      );
+    }
+    await expect(called).resolves.toMatchObject({ jobId: "fixture" });
+    expect(start).toHaveBeenCalledOnce();
+    expect(port.events().filter((event) => event.type === "approval.requested")).toHaveLength(
+      asks ? 1 : 0,
+    );
+    session.finish("spi-approval");
+    await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+  },
+);
+
+it("tells Copilot which jobs were cancelled by restart on the next completed turn", async () => {
+  const {
+    runtime,
+    sessions: [session],
+    open,
+  } = recordedRuntime("spi-restart");
+  const first = await connect(runtime);
+  const ledger = new JobLedger(database);
+  ledger.start({
+    jobId: "spi-interrupted",
+    threadId: first.threadId,
+    argv: ["reconcile"],
+    startedAt: Date.now(),
+  });
+  await first.host.stop();
+  const next = await connect(runtime, first.threadId);
+  const sent = next.send({ prompt: "What happened?" });
+  await next.waitForSend(session, sent);
+  expect(open.mock.calls[0]?.[1].systemMessage).toMatchObject({
+    content: expect.stringMatching(
+      /cancelled after restart: spi-interrupted.*effects are unknown/u,
+    ),
+  });
+  expect(ledger.restartNotices(first.threadId)).toEqual(["spi-interrupted"]);
+  session?.begin("spi-restart");
+  session?.finish("spi-restart");
+  await expect(next.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+  expect(ledger.restartNotices(first.threadId)).toEqual([]);
 });

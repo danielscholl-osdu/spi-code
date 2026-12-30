@@ -46,7 +46,7 @@ export interface HostExecRawOutput extends Omit<ExecOutput, "stdout"> {
   stdout: Buffer;
 }
 
-async function killTree(pid: number): Promise<void> {
+export async function killTree(pid: number): Promise<void> {
   if (process.platform === "win32") {
     const taskkill = taskkillCommand();
     try {

@@ -69,7 +69,7 @@ function isGuardBypass(name: string): boolean {
   );
 }
 
-function scrubEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function scrubEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
     Object.entries(env).filter(([name, value]) => {
       const upper = name.toUpperCase();
@@ -83,7 +83,7 @@ function scrubEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   );
 }
 
-function readPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
+export function readPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | undefined {
   if (platform === "win32") {
     const name = Object.keys(env)
       .sort()
@@ -93,7 +93,7 @@ function readPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | u
   return env.PATH ?? env.Path ?? env.path;
 }
 
-function mergePaths(platform: NodeJS.Platform, ...paths: (string | undefined)[]): string {
+export function mergePaths(platform: NodeJS.Platform, ...paths: (string | undefined)[]): string {
   const delimiter = platform === "win32" ? ";" : ":";
   const entries: string[] = [];
   const seen = new Set<string>();

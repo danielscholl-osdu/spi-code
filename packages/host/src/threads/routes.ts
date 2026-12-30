@@ -4,6 +4,7 @@
 import {
   availableFusionTier,
   type FusionTiers,
+  type JobEnded,
   type Message,
   PROTOCOL_VERSION,
   ThreadEventSchema,
@@ -11,6 +12,7 @@ import {
 import type { Facts, SweepReads } from "@spi-code/core";
 import type { ThreadLanding } from "@spi-code/threads";
 import type { CommittedSweepCoverage } from "../cards/sync-template-reconcile.js";
+import { jobRoutes } from "../jobs/routes.js";
 import type { HostRoutes } from "../process/port.js";
 import type { MergeSweepCoverage } from "../sweep/template-dispatch.js";
 import type { ChipOutcome } from "./context/chip.js";
@@ -70,6 +72,10 @@ export class ThreadRoutes {
 
   afterSweep(covered: CommittedSweepCoverage, coveredMerge?: MergeSweepCoverage): void {
     this.host?.reconcileAll(covered, coveredMerge);
+  }
+
+  onJobEnded(listener: (job: JobEnded) => void): () => void {
+    return this.open().jobs.onEnded(listener);
   }
 
   private engine() {
@@ -318,6 +324,7 @@ export class ThreadRoutes {
         payload: { threadId, approvalId, decided },
       });
     },
+    ...jobRoutes(() => this.open().jobs),
     "thread.changes": async (request, send) => {
       if (request.type !== "thread.changes") return;
       const { threadId } = request.payload;

@@ -10,6 +10,7 @@ import type { CardDecision, CardDecisionResult, RolloutPage } from "@spi-code/co
 import type { Exec, ExecOptions, Facts, SweepReads } from "@spi-code/core";
 import {
   accessModeOf,
+  type RuntimeEvents,
   ThreadEngine,
   type ToolOutputRedactor,
   type TurnRequest,
@@ -24,6 +25,9 @@ import {
 import type { CopilotRuntime } from "../copilot/runtime.js";
 import { liveText, profiles, remember, rememberEnvironment } from "../exec/live-redactor.js";
 import { readSendCredential, type SendExec, sendExec } from "../exec/send-credential.js";
+import { SpiJobs } from "../jobs/spi-jobs.js";
+import { spiRunner } from "../jobs/spi-process.js";
+import { spiJobOffers } from "../jobs/tools.js";
 import type { CommitIdentity, PrivilegedGit } from "../scopes/git.js";
 import type { ScopeRegistry } from "../scopes/registry.js";
 import type { ScopeWorkspaces } from "../scopes/workspace.js";
@@ -71,6 +75,7 @@ export interface ThreadHostOptions {
   workspaces: (git: PrivilegedGit) => ScopeWorkspaces;
   runtime: (onCredential: (token: string) => void) => Promise<CopilotRuntime>;
   env: NodeJS.ProcessEnv;
+  spiPath?: () => Promise<string | undefined>;
   /** The operator's name and email for a commit; undefined when they are not known. */
   identity?: () => Promise<CommitIdentity | undefined>;
   onThreadsChanged?: () => void;
@@ -192,6 +197,20 @@ export function openThreadHost(options: ThreadHostOptions) {
         });
       return adapter;
     };
+    const jobs = new SpiJobs(
+      db,
+      join(dirname(storePath), "spi-jobs"),
+      spiRunner(options.env, options.spiPath),
+    );
+    const jobApprovals = new Map<string, RuntimeEvents>();
+    const jobOffers = spiJobOffers(jobs, ({ threadId, turnId }) => {
+      const thread = engine.read(threadId).thread;
+      return {
+        supervised:
+          thread.accessMode === "supervised" && scopes.lookup(thread.scope)?.kind !== "program",
+        events: jobApprovals.get(turnId),
+      };
+    });
     let workspaces: ScopeWorkspaces | undefined;
     let cards: CardStore | undefined;
     const tools = (scope?: string) => [
@@ -200,6 +219,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     ];
     const rolloutPage = () => options.rolloutPage?.();
     const turnTools = spiToolProvider(tools, (thread) => [
+      ...jobOffers,
       ...startBranchOffers(scopes.lookup(thread.scope), thread, startBranch),
       ...rolloutStatusOffers({ page: rolloutPage, redact: spiRedactor.value }),
       ...runLogOffers(scopes.lookup(thread.scope), () => scopes.list(), {
@@ -324,8 +344,17 @@ export function openThreadHost(options: ThreadHostOptions) {
               })),
           });
           const runtime = await getAdapter();
+          const interrupted = jobs.ledger.restartNotices(input.threadId);
+          const instructions = interrupted.length
+            ? `${input.context.instructions}\n\nSPI Code marked these running spi jobs cancelled after restart: ${interrupted.join(", ")}. Their effects are unknown. Use job_status to read them.`
+            : input.context.instructions;
+          jobApprovals.set(input.turnId, events);
           try {
-            const stopped = await runtime.run(input, events);
+            const stopped = await runtime.run(
+              { ...input, context: { ...input.context, instructions } },
+              events,
+            );
+            if (!stopped && !input.signal.aborted) jobs.ledger.markNotified(interrupted);
             if (stopped || !branched.has(input.turnId)) return stopped;
             input.signal.throwIfAborted();
             events.rerun();
@@ -344,6 +373,7 @@ export function openThreadHost(options: ThreadHostOptions) {
               events,
             );
           } finally {
+            jobApprovals.delete(input.turnId);
             branched.delete(input.turnId);
           }
         },
@@ -439,6 +469,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     const identity = options.identity ?? (() => operatorIdentity(options.env));
     let stopping: Promise<void> | undefined;
     return {
+      jobs,
       reopen: async (id: string) => {
         (await adapter)?.reopen(id);
       },
@@ -660,6 +691,7 @@ export function openThreadHost(options: ThreadHostOptions) {
             const cardResults = await Promise.allSettled([...decisions, wake]);
             const results = await Promise.allSettled([
               engine.shutdown(),
+              jobs.close(),
               adapter?.then((instance) => instance.stop()),
             ]);
             const failure = [...cardResults, ...results].find(

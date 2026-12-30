@@ -34,7 +34,7 @@ export interface RunEventRecord {
 }
 
 export interface RunStore {
-  create(params: CreateRunParams): void;
+  create(params: CreateRunParams, firstEvent?: AppendRunEvent): void;
   get(id: string): RunRecord | undefined;
   appendEvent(id: string, event: AppendRunEvent, at: string): number;
   listEvents(id: string, cursor: number, limit?: number): RunEventRecord[];
@@ -102,14 +102,36 @@ export function createRunStore(db: DatabaseSync): Omit<RunStore, "close"> {
      WHERE run_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?`,
   );
   return {
-    create(params) {
-      insertRun.run(
-        params.id,
-        params.kind,
-        params.title ?? null,
-        params.createdAt,
-        params.createdAt,
-      );
+    create(params, firstEvent) {
+      const insert = () =>
+        insertRun.run(
+          params.id,
+          params.kind,
+          params.title ?? null,
+          params.createdAt,
+          params.createdAt,
+        );
+      if (!firstEvent) {
+        insert();
+        return;
+      }
+      const data = encodeData(firstEvent.data);
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        insert();
+        insertEvent.run(
+          params.id,
+          1,
+          firstEvent.kind,
+          firstEvent.message ?? null,
+          data,
+          params.createdAt,
+        );
+        db.exec("COMMIT");
+      } catch (error) {
+        if (db.isTransaction) db.exec("ROLLBACK");
+        throw error;
+      }
     },
     get(id) {
       const row = getRun.get(id) as RunRow | undefined;

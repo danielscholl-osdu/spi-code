@@ -52,10 +52,10 @@ What a thread is, its scopes, Lands in, how it starts, what Copilot is told and 
 |---|---|
 | TH-01 | A thread has one scope, set before its first message and fixed after it: All services, one service, Template or Environment. The place it started from is a context attachment, not its identity. |
 | TH-03 | A thread starts as an unsent draft in the centre. No place carries a standing composer. |
-| TH-04 | Lands in is the only destination a thread's change can have. An Asking thread writes nothing. A thread with a worktree is a code thread. |
+| TH-04 | Lands in is the destination for a thread's code changes. An Asking thread cannot edit files. A thread with a worktree is a code thread. The host's `spi` tool can act on the operator's stack from either kind of thread. |
 | TH-05 | When a thread owns a piece of work, every surface that shows the work shows the thread and its state and opens it, instead of offering a new thread. |
 | TH-07 | The window opens on Today when an Interrupt arrived since the operator last acknowledged one; otherwise it restores the last thread or place, and Today when there is neither. Settled is stored in the thread's journal: a sent message reopens a thread, and an open thread idle for 7 days settles unless the operator reopened it by hand. |
-| TH-08 | A thread with a branch starts in auto-accept edits; Supervised, in the composer's + menu, asks for each edit from the next one. Every GitHub or GitLab write asks in every mode. T3 Code's Auto and Full access are not offered. |
+| TH-08 | A thread with a branch starts in auto-accept edits. Supervised, in the composer's + menu, asks for each edit from the next one. The `spi` tool asks only when the operator turned Supervised on. Every GitHub or GitLab write asks in every mode. T3 Code's Auto and Full access are not offered. |
 
 ## Copilot runtime
 
@@ -66,7 +66,7 @@ The host drives Copilot through `@microsoft/copilot-sdk` 2.0.9. `packages/host/s
 | CP-01 | The host resolves the SDK's platform runtime from the unpacked app and starts it as a separate process over a spawned stdio connection by absolute path. In-process mode is never used. |
 | CP-02 | The client runs in empty mode with an app-owned base directory. The operator's `~/.copilot` MCP servers, agents, skills and instructions are not visible to a session. |
 | CP-03 | The host reads the gh credential on thread create, resume, model listing and before every turn, and binds it through the session's `github.token`. A changed account retires the warm runtime. A token gh replaced for the same account reaches each session before its next turn, once GitHub confirms whose it is. Model listing and quota take the credential explicitly. Clients set `github.useLoggedInUser: false` and launch with an environment that excludes inherited credentials. Runtime error reporting, sign-in telemetry, auto-update and session telemetry are off. No Copilot credential is written under app data. |
-| CP-04 | `availableTools` lists the SPI tools offered in that turn as `custom:<name>`, and Copilot's built-in file tools only once the thread's sandbox is proven (CT-07). The built-in shell runs only the host's sandbox preflight and is never offered. No URL fetch, memory or subagent tool is offered. Every SPI tool is registered with `defer: "never"` and `skipPermission`, and enforces its own policy. |
+| CP-04 | `availableTools` lists the SPI tools offered in that turn as `custom:<name>`, and Copilot's built-in file tools only once the thread's sandbox is proven (CT-07). The built-in shell runs only the host's sandbox preflight and is never offered. The host's `spi` tool runs the installed CLI with an argument list. No URL fetch, memory or subagent tool is offered. Every SPI tool is registered with `defer: "never"` and `skipPermission`, and enforces its own policy. |
 | CP-05 | The permission handler decides each request from its kind and its content, never its kind alone. A read inside the sandbox's read paths passes; an edit inside the worktree passes, or asks with Supervised on; a shell request is refused. A request carrying a sandbox bypass or a path grant is refused whatever its kind, and so is a kind the host does not know. |
 | CP-06 | The scope instructions are ported from the rib's Watch Officer prompt, with the fleet and the offered tools as arguments, so the tool and authority lines say what that thread can do. |
 | CP-07 | The host passes the message's model and reasoning effort on create, resume and switch. For Copilot Fusion it sends `auto` with the effective Fusion tier in place of reasoning effort. A plain Auto fallback clears a previous tier on resume or switch. |
@@ -75,13 +75,13 @@ The host drives Copilot through `@microsoft/copilot-sdk` 2.0.9. `packages/host/s
 
 ## Authority, tiers and approvals
 
-Every action is a typed tool that builds its own command from validated arguments and declares one tier. A button and a Copilot call reach the same handler. Appendix A lists every tool name the registry reserves, with its binding and outcome lookup.
+Every tool validates its arguments and declares one tier. A button and a Copilot call reach the same handler when both offer the action. Appendix A lists every tool name the registry reserves, with its binding and outcome lookup.
 
 | Tier | How it runs |
 |---|---|
 | Read | At once |
 | Local | Inside a worktree only: at once, or after its approval row with Supervised on |
-| Command | Not offered to Copilot |
+| Command | The host runs the installed SPI CLI. Supervised asks before the call |
 | Change | One card, one call |
 | Consequential | A card confirmed by typing its target |
 | Not offered | No tool exists |
@@ -91,7 +91,8 @@ A thread offers only what fits its scope and turn:
 | Tools | Tier | Offered in |
 |---|---|---|
 | `spi_brief`, `spi_line`, `spi_template`, `spi_stack`, `spi_release_notes`, `spi_security`, `spi_inspect`, `spi_evidence`, `spi_guide` | Read | Every thread |
-| `rollout_status`, `read_run_log` | Read | Every thread |
+| `rollout_status`, `read_run_log`, `job_status` | Read | Every thread |
+| `spi` | Command | Every thread |
 | `start_branch` | Local | A service, Template or Environment thread while it is Asking |
 | `view`, `glob`, `grep`; `create`, `edit`, `apply_patch` | Local, Copilot's built-ins | Once the sandbox is proven: the first three with a clone, the rest with a worktree |
 | `sync_template`, `merge_pr` | Change | None: the [Rollout page](spi-code-rollout.md) is the only sender |
@@ -100,8 +101,8 @@ A thread offers only what fits its scope and turn:
 |---|---|
 | AU-01 | Each tool validates its arguments with zod, then runs its tier check in its handler before any outside call. An error or unreadable answer in the check refuses the call. A non-Read tier refuses by default. |
 | AU-02 | A Read runs at once. A Local runs inside a code thread's worktree only. A command or a GitHub or GitLab write is never Local. |
-| AU-03 | A Change runs only after the operator approves its card, and one card is one call. |
-| AU-04 | A Consequential tool runs only after the operator types the target's name into an empty field, and its card is never batched. |
+| AU-03 | A Change runs only after the operator approves its card. One card is one call. The `spi` command tool uses the thread's Supervised approval in place of a card. |
+| AU-04 | A Consequential tool runs only after the operator types the target's name into an empty field. Its card is never batched. Stack operations offered through `spi` use that command tool's Supervised approval rule. |
 | AU-05 | Neither Copilot nor any automation can approve a card. A button raises a card and never writes. The changes bar's commit, push and request are the exception: pressing them is the decision. |
 | AU-06 | On approval the host re-reads every binding field and runs only if all still hold. Otherwise the card moves to binding failed and names the field. A card waiting for lane room re-reads when room frees. |
 | AU-07 | Every merge is sent with `--match-head-commit`. The Rollout page's presses and Auto send without a card, by [their own rules](spi-code-rollout.md); `SPI_CODE_ROLLOUT=0` or `SPI_CODE_SYNC_TEMPLATE=0` makes that page read only. |
@@ -129,8 +130,8 @@ How Evidence reads on screen is in [the window](spi-code-window.md#evidence). Re
 
 | ID | Requirement |
 |---|---|
-| RN-01 | Before any outside write the host records an intent: the tool, its exact arguments, the bindings it checked and the facts that will identify the result. The intent closes with the result. |
-| RN-02 | If the app stops between intent and result, the card reopens as unknown. A retry is offered only after the tool's lookup proves the write not applied, and only as a new card. |
+| RN-01 | Before an outside write with a card, the host records an intent with the tool, its exact arguments, the bindings it checked and the facts that will identify the result. The intent closes with the result. For `spi`, the host records a job with its thread, arguments and start time before launching the CLI, then records the result and end time. |
+| RN-02 | If the app stops between intent and result, the card reopens as unknown. A retry is offered only after the tool's lookup proves the write was never applied, and only as a new card. A running `spi` job is marked cancelled at restart. Its effects are unknown, and Copilot is told on the next turn. |
 | RN-04 | A write to several targets keeps a ledger with one outcome per target and never re-sends a target that is applied or unknown. A target whose last write is unknown is held out of new sends and named. |
 | RN-06 | A Copilot tool call in flight at a restart is marked cancelled, and Copilot is told so on the next turn. |
 | RN-08 | A dispatch lookup matches only runs started by the operator's own account after the intent. |
@@ -148,7 +149,7 @@ A cascade fails in one of two places, and each fix lands differently. A failed V
 | CT-07 | Copilot's built-in tools run inside the SDK's sandbox, set through `permissions.sandbox` on every create and every resume, because a session resumed without it runs unconfined. The host's own `git add` and `git commit` run under `@microsoft/mxc-sdk` with the same policy format. SPI Code writes no Seatbelt profile or restricted token of its own. The host proves the live policy with a shell preflight before offering file tools, and checks it again before each turn and each approval; an unproven sandbox offers no file tools and says why. On Windows the sandbox and confined git are off unless `SPI_CODE_WINDOWS_CONFINEMENT=1` is set on Windows 11 24H2 build 26100.9278 or later. |
 | CT-08 | A sandboxed tool can write the thread's worktree and its temp folder, and the clone's git folder only when the thread has a worktree. The git folder's hooks and config, and the worktree's `.git` file, stay read only. |
 | CT-09 | The sandbox has its own home and an allow-listed environment with no `GH_TOKEN`, `GITHUB_TOKEN`, `AZURE_*`, `ARM_*` or `SSH_AUTH_SOCK`, and no credential helper. It cannot read the keychain, `~/.ssh`, `~/.kube`, `~/.azure` or the gh config. |
-| CT-10 | Copilot runs no commands. gh and glab have no sign-in inside the sandbox, so Copilot reads GitHub and GitLab through SPI tools only. The sandbox reaches only github.com, api.github.com, community.opengroup.org and Maven Central, and on Windows nothing. |
+| CT-10 | Copilot has no shell. The host runs the installed `spi` CLI outside the sandbox using the operator's Kubernetes and Azure sign-ins and gives Copilot redacted results. gh and glab have no sign-in inside the sandbox, so Copilot reads GitHub and GitLab through SPI tools only. The sandbox reaches only github.com, api.github.com, community.opengroup.org and Maven Central, and on Windows nothing. |
 | CT-11 | SPI Code's own `git add` and `git commit` run confined under MXC, so a program a nested repository's config names, such as `core.fsmonitor` or a filter driver, runs confined. Status, diff and push run outside the sandbox under the operator's sign-in. All of them run with hooks off, name the clone's git folder directly, never follow the worktree's `.git` file and check the repository config; status and diff pass `--ignore-submodules=all`. When MXC cannot start or its state is unproven, add and commit are refused and the bar says why. |
 | CT-13 | Commit, push and opening a request are buttons the operator presses, run by the host's own git, gh and glab. Copilot has no commit, push, request or command tool. Every request opens as a draft. |
 
@@ -159,7 +160,7 @@ Readiness, Sweep and the rest of the dialog are in [Settings](spi-code-settings.
 | ID | Requirement |
 |---|---|
 | ST-01 | gh, glab and Windows git install from a pinned manifest with version, URL and SHA-256 per platform into the app's `tools/` folder, with no Homebrew, WinGet or administrator rights. On macOS git comes from the Xcode command line tools prompt. |
-| ST-04 | Tool processes get the app's tools first on PATH, then the PATH captured from the operator's login shell, because an app opened from the Finder has a minimal PATH. `GH_TOKEN`, `GITHUB_TOKEN` and `COPILOT_GITHUB_TOKEN` are removed, since `gh auth token` would return a stray one in place of the sign-in. `KUBECONFIG` and `AZURE_CONFIG_DIR` point at app-owned folders. |
+| ST-04 | Tool processes get the app's tools first on PATH, then the PATH captured from the operator's login shell, because an app opened from the Finder has a minimal PATH. `GH_TOKEN`, `GITHUB_TOKEN` and `COPILOT_GITHUB_TOKEN` are removed, since `gh auth token` would return a stray one in place of the sign-in. `KUBECONFIG` and `AZURE_CONFIG_DIR` point at app-owned folders for managed tools. The `spi` tool keeps the operator's values or uses the CLI defaults when unset. |
 | ST-05 | Sign-ins use each tool's own flow and store: gh through the browser with repo and workflow scopes, glab with a token holding api or read_api against community.opengroup.org. |
 | ST-06 | Readiness confirms a Copilot seat with a real session probe, and says so when a classic `ghp_` token stands in for gh's browser sign-in. |
 | ST-07 | Sweeps run every 5 minutes while SPI Code is open. Sign-in, fleet membership, GitHub issues and PRs, workflow runs, run approvals, stack lifecycle runs, Template and run details read every sweep; upstream GitLab, the upstream radar and security alerts every 30 minutes; release lines every hour. A source whose last read failed, or was cut by failed reads, is due at the next sweep. Sweep now reads every source through the readiness gate and budget floor, never starts a second sweep, and restarts the timer from its end; a second forced request within 60 seconds runs at cadence. Read again sends the non-forced request. Desktop main asks for a sweep 15 seconds after a wake or unlock when the last one is older than the interval. There are no editable intervals, pause, quiet hours or per-source switches: quitting is the pause, and the OS owns quiet hours. |
@@ -189,7 +190,7 @@ The host tells the window its state in the messages of `packages/contracts/src/w
 
 | ID | Requirement |
 |---|---|
-| NF-01 | Security. Copilot's built-in tools run only inside the SDK's sandbox (CT-07 to CT-10), each edit with Supervised on behind its approval, with no sign-in inside it. Copilot never gets a URL fetch, memory, subagent, command, commit, push or request tool. Where no sandbox is proven, a thread asks and reads only. |
+| NF-01 | Security. Copilot's built-in tools run only inside the SDK's sandbox (CT-07 to CT-10), each edit with Supervised on behind its approval, with no sign-in inside it. Copilot has no URL fetch, memory, subagent, shell, commit, push or request tool. The host's `spi` tool uses the limits in Appendix A. Where no sandbox is proven, threads offer only host tools. |
 | NF-02 | Secrets. SPI Code stores no credential. Tokens stay in gh, glab and the OS keychain. |
 | NF-03 | Durability. No outside write is sent twice because of a crash. |
 | NF-04 | Store. `node:sqlite` in WAL with full sync holds threads and their journal, cards and intents, worktrees, the sweeper lease, seen baselines, the Rollout page's Auto switch and its sends not yet seen, and Facts snapshots. It keeps the latest snapshot per fleet and only the history acknowledging needs. A store read error never proves an empty record. |
@@ -228,10 +229,11 @@ The registry reserves every name below at its tier and offers each to a session 
 
 | Tier | Tools | Binding re-read before running | Outcome lookup after an interruption |
 |---|---|---|---|
-| **Read** | `spi_brief`, `spi_watchstand`, `spi_incidents`, `spi_line`, `spi_stack`, `spi_template`, `spi_prs`, `spi_issues`, `spi_security`, `spi_radar`, `spi_release_notes`, `read_artifact`, `run_log`, `pr_diff`, `mr_diff`, `stack_status`, `stack_info`, `flux_state`, `pod_logs`, `k8s_get`, `az_show` | None. Built: `spi_brief`, `spi_line`, `spi_stack`, `spi_template`, `spi_security` and `spi_release_notes`, over the saved sweep | None; a read is repeated |
+| **Read** | `spi_brief`, `spi_watchstand`, `spi_incidents`, `spi_line`, `spi_stack`, `spi_template`, `spi_prs`, `spi_issues`, `spi_security`, `spi_radar`, `spi_release_notes`, `read_artifact`, `run_log`, `pr_diff`, `mr_diff`, `flux_state`, `pod_logs`, `k8s_get`, `az_show`, `job_status` | None. Built: `spi_brief`, `spi_line`, `spi_stack`, `spi_template`, `spi_security` and `spi_release_notes`, over the saved sweep. `job_status` reads a job in this thread | Read the job by id or repeat a sweep read |
 | **Read (every thread)** | `rollout_status`, which takes no argument, and `read_run_log`, which takes a run's number ([threads](spi-code-threads.md#a-failed-runs-log)) | None for `rollout_status`, which answers from the Rollout page. For `read_run_log`, the saved sweep holds the run as failed in a repository the thread may read, or the Rollout page shows it failed | None; a read is repeated |
 | **Local** | `read_file`, `search_files`, `edit_file`, `worktree_diff`, `commit` | Paths inside the sandbox's read or write paths; an edit waits for its row only with Supervised on. Copilot's built-ins stand in for the first three; diff and commit are the changes bar's | Applied if the branch head is the new commit |
 | **Command** | `run_command` | Not offered to Copilot. When built: the exact command and folder on its approval row in every mode, with the sandbox proven before the turn | None; a stopped command needs a new approval |
+| **Command** | `spi` | The host passes an argument array to the installed CLI. It asks only with Supervised on. One job runs per thread at a time | A job reports its exit code and redacted result. A long call returns its job id so `job_status` can read it |
 | **Change** | `push_branch` | The changes bar's push, never offered to Copilot: remote at the expected commit, fast-forward, the `.github/` rule (CT-04), one thread on the branch | At the pushed commit is applied; at the expected commit is not applied; else unknown |
 | **Change** | `approve_runs`, `rerun` | Stubs. `approve_runs`: the run still waits and its PR's head matches. `rerun`: run id, attempt and conclusion, core's rerun eligibility, and no newer run of that workflow on main | `approve_runs` applied if the run left waiting after the intent; `rerun` applied if the attempt number rose |
 | **Change** | `merge_pr` | Stub. A template PR only, the same contract at offer and approval: authored by the template automation on the template-sync branch, head and base as bound, not a draft, approved at the bound head, every required check green at that head, merge state CLEAN, auto-merge off, no merge queue, core's held gates empty, and room in the lane. Sent with `--match-head-commit` | Merged by a merge commit whose parent is the bound head is applied, naming who merged it. Open at the bound head with no queue entry and auto-merge off is not applied. Anything else, or unread, is unknown. Never sent again |
@@ -239,8 +241,7 @@ The registry reserves every name below at its tier and offers each to a session 
 | **Change** | `sync_upstream`, `dispatch_cascade`, `rerun_cascade`, `fleet_release`, `dispatch_env_refresh`, `dispatch_env_upgrade` | Stubs. No run of the same workflow queued or running, and the tracking issue open. The environment dispatches also need no lifecycle run, the declared version, and deployability fresh, complete and in agreement | The dispatch lookup above |
 | **Change** | `open_issue`, `open_pr`, `open_upstream_mr`, `comment`, `assign_coding_agent` | Stubs. The target repository or issue exists and is open | Applied if an item carrying the intent's marker exists, or the agent is an assignee |
 | **Consequential** | `sync_all_forks`, `roll_out`, `start_upstream`, `dispatch_env_reset` | Stubs. Per target: head and checks, `--match-head-commit` where it merges, core's pacing and ordering, and room in the lane. The Rollout page runs a rollout, not `roll_out` | Per target, in the run's ledger (RN-04) |
-| **Consequential** | `stack_reconcile`, `maintenance_set`, `maintenance_clear`, `service_pin`, `service_reset` | Stubs. The cluster on the card, no lifecycle run in flight. Clearing maintenance needs the deployed ref at the declared stack version and `spi status` ready with maintenance as the only blocker, not deployable. A pin or reset needs the digest, the current pin owner and deployability fresh, complete and in agreement | Applied when `spi status`, the reconcile annotation or the live digest and pin owner show the new state |
-| **Not offered** | Copilot's built-in tools outside the sandbox, or a request to leave it; a sign-in for gh, glab, az or kubectl inside the sandbox; built-in URL fetch, memory and subagent tools; a command, commit, push or request tool for Copilot; merging a cascade PR; submitting a review approval; squash-merging release or upstream branches; force push; repository secrets; reading Kubernetes Secrets; `spi info --show-secrets`; `stack_reconcile --suspend`; any guard bypass | | |
+| **Not offered** | Copilot's built-in tools outside the sandbox, or a request to leave it; a sign-in for gh, glab, az or kubectl inside the sandbox; built-in URL fetch, memory and subagent tools; a shell, commit, push or request tool for Copilot; merging a cascade PR; submitting a review approval; squash-merging release or upstream branches; force push; repository secrets; reading Kubernetes Secrets; SPI commands `token`, `up`, `down`, `users`, `update`; SPI flags `--source`, `--jar`, `--env-file`, `--show-secrets`, `--watch`/`-w`, `--install-completion`; SPI arguments after `--`; any guard bypass | | |
 
 ### Appendix B: tools Setup installs
 

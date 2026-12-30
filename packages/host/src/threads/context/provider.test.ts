@@ -44,8 +44,7 @@ describe("scope instructions", () => {
     expect(program).not.toContain("Fork · main");
     expect(program).not.toContain("File ownership follows");
     expect(program).toContain("changes no code");
-    expect(program).toContain("You write only through the cards offered");
-    expect(program).toContain("no file, write or shell tools");
+    expect(program).toContain("no file tools");
     expect(service).toContain("This thread is Asking: you read the clone and do not edit files.");
   });
 
@@ -69,7 +68,7 @@ describe("scope instructions", () => {
     });
     expect(instructions).toContain(lands);
     expect(instructions).toContain("your folder is its worktree");
-    expect(instructions).toContain("You have no command tool");
+    expect(instructions).toContain("Shell access is unavailable");
     expect(instructions).not.toContain("This thread is Asking");
   });
 
@@ -110,7 +109,7 @@ describe("scope instructions", () => {
       },
     ]);
     expect(instructions).toContain(
-      "Offered program operations: sync_template. Calling one raises a card for the operator to decide; it does not take the action.",
+      "Program operations that raise a card for the operator: sync_template.",
     );
     expect(instructions).not.toContain("change nothing");
     expect(instructions).not.toContain("are not offered to you");

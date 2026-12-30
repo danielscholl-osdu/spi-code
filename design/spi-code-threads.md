@@ -23,7 +23,7 @@ A thread has one scope, picked from a fixed list SPI Code seeds from the fleet: 
 - A fork and its upstream share history through the fork's upstream branch, so one clone holds both.
 - A scope's repository is cloned on first use, and the clone is the first row of the timeline. Nothing is cloned for a scope that never has a thread.
 - Before the first message the draft's heading changes the scope and keeps the typed text. After that the scope is fixed, because the worktree and history belong to one folder.
-- An All services thread reads across everything and changes no code. It has no folder, so Copilot has no file, write or shell tools in it.
+- An All services thread reads across everything and changes no code. It has no repository folder or file tools.
 
 ## Lands in
 
@@ -104,12 +104,21 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 | Read GitHub or GitLab | The host, through SPI tools and `read_run_log` | Typed read tools |
 | Commit, push, open a request | The host's own git, gh and glab | The changes bar, which the operator presses |
 | A program operation | The host | A typed tool that raises a card the operator decides |
-| Run a command | Nobody | Not offered. A shell request is refused in every mode |
+| Run the SPI CLI | The host, through `spi` | Asks when the operator turned Supervised on |
+| Read a job | The host, through `job_status` | Scoped to this thread |
+| Run a shell | Nobody | Shell requests are refused in every mode |
 
 - Copilot's built-in file tools are offered only after the host proves the sandbox. Until then a thread offers SPI tools only and says why.
 - Every other runtime permission kind (URL fetch, memory, MCP, hooks, extensions, workflows) is refused in every mode, and so is an SPI tool not offered in this turn.
 - A request to leave the sandbox, a permissive sandbox or a path grant is refused, whatever its kind. An approval is never granted by its kind alone, because a request to leave the sandbox arrives as an ordinary write with a flag.
 - Plan mode, a terminal, Open in editor, file and image attachments, @ for files, $ and / are not offered. T3 Code's Auto and Full access modes are not offered.
+
+## SPI jobs
+
+- In any thread, Copilot can use `spi --help` and `spi <command> --help` to learn how to call the installed CLI. The host passes the argument array directly to the CLI from the job's own folder, using the operator's Kubernetes and Azure sign-ins. An Asking thread still cannot edit repository files.
+- The host refuses `token`, `up`, `down`, `users` and `update`, plus `--source`, `--jar`, `--env-file`, `--show-secrets`, `--watch`/`-w`, `--install-completion` and arguments after `--`. The operator can turn on Supervised to approve each SPI call from that thread.
+- One job runs per thread. A quick command returns its result in the call. A longer command returns its job id and keeps running. `job_status` gives its state and elapsed time, along with its exit code and result when it ends. The result is JSON when the CLI returns JSON within the result limit, or a capped tail of stdout and stderr. The host redacts credentials in the result and in the full log it keeps for the operator.
+- Stop ends the local process tree. After a restart, the host marks previously running jobs cancelled and tells Copilot about them on the next turn.
 
 ## The sandbox
 

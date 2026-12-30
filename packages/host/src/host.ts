@@ -343,6 +343,11 @@ export function startHost(options: HostOptions) {
     env,
     scopes,
     savedSweep: watch.savedSweep,
+    spiPath: async () => {
+      if (stub) throw new Error("The spi CLI is unavailable in stub mode.");
+      await loginPath.ready();
+      return loginPath.path;
+    },
     requestSweep: () => setup.requestSweep({ now: true }),
     git: memo(async () => {
       if (stub) throw new Error("Threads are unavailable in stub mode.");

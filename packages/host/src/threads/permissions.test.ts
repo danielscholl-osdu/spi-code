@@ -887,7 +887,7 @@ it.each(["supervised", "auto-accept-edits"] as const)(
     expect(requestApproval).toHaveBeenCalledWith(
       expect.objectContaining({
         detail: "pnpm test",
-        reason: "Commands are not offered in threads yet. Use the host actions instead.",
+        reason: "Shell access is unavailable. Use an offered tool or a host action.",
       }),
       false,
     );

@@ -216,6 +216,24 @@ describe("file-backed run store", () => {
     expect(store.get("a")?.updatedAt).toBe(at);
   });
 
+  it("creates the run and its first event together", () => {
+    const store = open();
+    const db = inspect();
+    const run = { id: "job", kind: "spi", createdAt: at };
+    const started = { kind: "started", data: { threadId: "thread", argv: ["status"] } };
+    db.exec(`
+      CREATE TRIGGER fail_start BEFORE INSERT ON run_events
+      BEGIN SELECT RAISE(ABORT, 'injected start failure'); END;
+    `);
+    expect(() => store.create(run, started)).toThrow("injected start failure");
+    expect(store.get("job")).toBeUndefined();
+    db.exec("DROP TRIGGER fail_start");
+    store.create(run, started);
+    expect(store.listEvents("job", 0)).toEqual([
+      { ...started, seq: 1, message: null, createdAt: at },
+    ]);
+  });
+
   it("enforces append-only events in SQLite", () => {
     const store = open();
     store.create({ id: "a", kind: "turn", createdAt: at });
