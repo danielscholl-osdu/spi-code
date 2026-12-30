@@ -21,7 +21,7 @@ const STREAMS: readonly [JobStream, string][] = [
 function JobMark({ job, stopping }: { job: JobSummary | undefined; stopping: boolean }) {
   const words = jobWords(job, stopping);
   if (!job || !words) return <span className="thread-slot" aria-hidden="true" />;
-  const state = job.state === "running" ? "running" : job.outcome;
+  const state = job.state === "ended" ? job.outcome : "running";
   return (
     <span className="job-mark" data-state={state} role="img" aria-label={words}>
       {state === "running" ? (

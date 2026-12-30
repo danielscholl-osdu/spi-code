@@ -4,7 +4,13 @@
 import { createStore } from "zustand/vanilla";
 
 /** A side panel tab: one of the thread's own, or an agent's by its id. */
-export type SideTab = "changes" | "sources" | "agents" | `agent:${string}`;
+export type SideTab =
+  | "changes"
+  | "sources"
+  | "agents"
+  | `agent:${string}`
+  | `log:${string}`
+  | `checks:${string}`;
 
 export interface Side {
   tabs: readonly SideTab[];
