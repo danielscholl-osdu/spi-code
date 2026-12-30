@@ -160,3 +160,43 @@ it("reads again when the list read after a Stop fails, so the row does not stay 
   expect(store.getState().stopping[key]).toBeUndefined();
   expect(store.getState().lists.t1).toEqual([stopped]);
 });
+
+it("tries a failed read again while the thread is followed, one timer at a time, and not once it is not", () => {
+  const posted: Message[] = [];
+  const timers = new Map<number, () => void>();
+  let next = 0;
+  const store = createJobsStore((message) => posted.push(message), {
+    setTimeout: ((run: () => void) => {
+      timers.set(++next, run);
+      return next;
+    }) as never,
+    clearTimeout: ((id: number) => timers.delete(id)) as never,
+  });
+  const fail = () =>
+    store.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: posted.at(-1)?.id,
+        kind: "response",
+        type: "error",
+        payload: { code: "host_failed", message: "The ledger could not be read." },
+      }),
+    );
+  store.getState().read("t1");
+  fail();
+  expect(timers.size).toBe(0);
+  store.getState().follow("t1", true);
+  store.getState().read("t1");
+  fail();
+  expect(timers.size).toBe(1);
+  store.getState().read("t1");
+  expect(timers.size).toBe(0);
+  fail();
+  expect(timers.size).toBe(1);
+  [...timers.values()][0]?.();
+  expect(posted.filter(({ type }) => type === "thread.jobs")).toHaveLength(4);
+  fail();
+  expect(timers.size).toBe(1);
+  store.getState().follow("t1", false);
+  expect(timers.size).toBe(0);
+});

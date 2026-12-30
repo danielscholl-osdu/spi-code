@@ -33,6 +33,8 @@ type JobsState = {
   stopping: Readonly<Record<string, true>>;
   logs: Readonly<Record<string, JobLog>>;
   read(threadId: string): void;
+  /** While a thread works or waits on a job, a failed list read is tried again. */
+  follow(threadId: string, live: boolean): void;
   stop(threadId: string, jobId: string): void;
   /** `ended`: the host listed the job as ended before this read, so its end is the log's end. */
   readLog(threadId: string, jobId: string, stream: JobStream, ended?: boolean): void;
@@ -52,6 +54,9 @@ export function createJobsStore(
   /** Threads to read once the read in flight returns, because what it reads may be older. */
   const again = new Set<string>();
   const polls = new Map<string, ReturnType<typeof setTimeout>>();
+  const followed = new Set<string>();
+  /** Threads whose poll tries a failed read again. */
+  const retries = new Set<string>();
   /** Stops the host answered; the reply re-reads, so the next list to land was sent after it. */
   const answered = new Set<string>();
   const request = (
@@ -71,10 +76,13 @@ export function createJobsStore(
     }
   };
   return createStore<JobsState>()((set, get) => {
+    const stopped = (threadId: string) =>
+      Object.keys(get().stopping).some((key) => key.startsWith(`${threadId}\0`));
     const read = (threadId: string) => {
       const poll = polls.get(threadId);
       if (poll !== undefined) timers.clearTimeout(poll);
       polls.delete(threadId);
+      retries.delete(threadId);
       if (reading.has(threadId)) {
         again.add(threadId);
         return;
@@ -84,14 +92,13 @@ export function createJobsStore(
         reading.delete(threadId);
         if (again.delete(threadId)) return read(threadId);
         if (reply.type !== "thread.jobs.result") {
-          const stopped = Object.keys(get().stopping).some((key) =>
-            key.startsWith(`${threadId}\0`),
-          );
-          if (stopped)
+          if (followed.has(threadId) || stopped(threadId)) {
             polls.set(
               threadId,
               timers.setTimeout(() => read(threadId), POLL_MS),
             );
+            retries.add(threadId);
+          }
           return;
         }
         const { jobs } = reply.payload;
@@ -124,6 +131,7 @@ export function createJobsStore(
       answered.clear();
       for (const poll of polls.values()) timers.clearTimeout(poll);
       polls.clear();
+      retries.clear();
       set({ lists: {}, stopping: {}, logs: {} });
       if (restarted) for (const threadId of known) read(threadId);
     };
@@ -132,6 +140,18 @@ export function createJobsStore(
       stopping: {},
       logs: {},
       read,
+      follow(threadId, live) {
+        if (live) {
+          followed.add(threadId);
+          return;
+        }
+        followed.delete(threadId);
+        if (!retries.has(threadId) || stopped(threadId)) return;
+        const poll = polls.get(threadId);
+        if (poll !== undefined) timers.clearTimeout(poll);
+        polls.delete(threadId);
+        retries.delete(threadId);
+      },
       stop(threadId, jobId) {
         const key = jobKey(threadId, jobId);
         if (get().stopping[key]) return;
