@@ -1,15 +1,22 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { CheckRead, JobSummary, RequestChecks } from "@spi-code/contracts";
+import {
+  type CheckRead,
+  type JobSummary,
+  type RequestChecks,
+  type ThreadWireEvent,
+  ViewSnapshotSchema,
+} from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import recorded from "../../../../fixtures/watch/snapshot-1106.json?raw";
 import { Shell } from "../app/Shell.js";
 import { watchStore } from "../store/watch.js";
 import { installSpi } from "../test-utils/harness.js";
 import { jobsStore } from "./jobs-store.js";
-import { foldRead } from "./request-line.js";
+import { foldRead, requestReads } from "./request-line.js";
 import { type ThreadSummary, threadStore } from "./store.js";
 import { surfaceStore } from "./surface-store.js";
 
@@ -80,6 +87,7 @@ afterEach(async () => {
   threadStore.setState(threads, true);
   surfaceStore.setState(surfaces, true);
   jobsStore.setState(jobs, true);
+  requestReads.setState({ reads: {} });
   window.location.hash = "";
 });
 
@@ -144,6 +152,139 @@ it("keeps the card while the host is away, naming the work with no state, time o
   expect(block()?.querySelector("button")).toBeNull();
   await act(async () => threadStore.setState({ threads: [] }));
   expect(block()).toBeNull();
+});
+
+it("keeps a failed check's name beside the note that Copilot has not read the wait", async () => {
+  await act(async () => {
+    threadStore.setState({
+      threads: [{ ...summary, status: "Open", jobRunning: undefined }] as never,
+    });
+    surfaceStore.getState().setCard("t1", true);
+  });
+  const rows = [{ name: "Check Code Quality", group: "failed" as const, link: null }];
+  await list({
+    ...wait,
+    state: "ended",
+    endedAt: 2000,
+    outcome: "failed",
+    exitCode: null,
+    ending: "failed",
+    checks: { state: "read", at: 2000, head: HEAD, settled: true, rows },
+    delivery: "held",
+  });
+  const detail = block()?.querySelector(".now-detail");
+  expect(detail?.textContent).toBe(
+    "Check Code Quality · Copilot reads this when you next sendChecks",
+  );
+  expect(detail?.querySelector('[data-tone="error"]')?.textContent).toBe("Check Code Quality");
+});
+
+describe("a request's failed checks, in the sidebar as on the card", () => {
+  const NEXT = "b".repeat(40);
+  const url = "https://github.com/Azure/osdu-spi-legal/pull/132";
+  const request = {
+    forge: "github",
+    repository: "Azure/osdu-spi-legal",
+    requestNumber: 132,
+    url,
+  } as const;
+  const landsIn = {
+    target: "fork-main",
+    branch: "spi/a",
+    baseRef: "refs/remotes/origin/main",
+    worktree: "/w",
+  };
+  const pushed = (head: string, at: number) =>
+    ({ threadId: "t1", sequence: at, at, type: "thread.pushed", head, request }) as ThreadWireEvent;
+  const own = (pushedHead = HEAD, updatedAt = 1000) =>
+    ({
+      ...summary,
+      status: "Open",
+      jobRunning: undefined,
+      updatedAt,
+      thread: { ...summary.thread, landsIn, request, pushedHead },
+    }) as ThreadSummary;
+  const sub = () => container.querySelector(".thread-item .sidebar-thread-sub")?.textContent;
+  const card = () => container.querySelector('[data-line="request"]')?.textContent;
+  const show = (thread: ThreadSummary, events: ThreadWireEvent[]) =>
+    act(async () => {
+      surfaceStore.getState().setCard("t1", true);
+      threadStore.setState({ threads: [thread], events: { t1: events } });
+    });
+  const answer = (at: number, head: string, state: "open" | "closed" | "merged", failed = true) =>
+    act(async () =>
+      requestReads.setState(({ reads }) => ({
+        reads: {
+          t1: foldRead(reads.t1, {
+            threadId: "t1",
+            request: { forge: "github", repository: request.repository, number: 132, state },
+            read: {
+              state: "read",
+              at,
+              head,
+              settled: true,
+              rows: [{ name: "Lint", group: failed ? "failed" : "passed", link: null }],
+            },
+          }),
+        },
+      })),
+    );
+  const sweep = (at: number, state: "open" | "closed") =>
+    act(async () => {
+      const read = JSON.parse(recorded);
+      const { work } = read.services.find(
+        ({ service }: { service: string }) => service === "legal",
+      );
+      const checks = { state: "failing", passed: 0, failed: ["Lint"] };
+      const pull = { number: 132, url, title: "Fix", head: "spi/a", base: "main", state };
+      work.pulls.at = new Date(at).toISOString();
+      work.pulls.rows = [state === "open" ? { ...pull, draft: false, labels: [], checks } : pull];
+      watchStore.setState({ snapshot: { body: ViewSnapshotSchema.parse(read) } as never });
+    });
+
+  it("goes with the head it was read on once the thread pushes again", async () => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await answer(200, HEAD, "open");
+    expect(sub()).toBe("PR #132 · 1 check failed");
+    expect(card()).toContain("1 failed");
+    await show(own(), [pushed(HEAD, 100), pushed(NEXT, 300)]);
+    expect(card()).toContain("No result for bbbbbbb yet");
+    expect(sub()).toBe("PR #132 · Open");
+    await answer(400, NEXT, "open");
+    expect(sub()).toBe("PR #132 · 1 check failed");
+    await answer(500, NEXT, "open", false);
+    expect(sub()).toBe("PR #132 · Open");
+  });
+
+  it.each(["closed", "merged"] as const)("goes when the forge says it is %s", async (state) => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await answer(200, HEAD, "open");
+    await answer(300, HEAD, state);
+    expect(card()).toContain(state);
+    expect(sub()).toBe("PR #132 · Finished");
+  });
+
+  it("goes when a later sweep says the request closed", async () => {
+    await show(own(), [pushed(HEAD, 100)]);
+    await answer(200, HEAD, "open");
+    await sweep(150, "closed");
+    expect(sub()).toBe("PR #132 · 1 check failed");
+    await sweep(300, "closed");
+    expect(card()).toContain("closed");
+    expect(sub()).toBe("PR #132 · Finished");
+  });
+
+  it("comes from the sweep only while no read answered and no later push is possible", async () => {
+    await sweep(200, "open");
+    await show(own(), [pushed(HEAD, 100)]);
+    expect(sub()).toBe("PR #132 · 1 check failed");
+    await show(own(), [pushed(HEAD, 100), pushed(NEXT, 300)]);
+    expect(sub()).toBe("PR #132 · Open");
+    await show(own(NEXT, 300), []);
+    expect(sub()).toBe("PR #132 · Open");
+    await show(own(NEXT, 100), []);
+    expect(sub()).toBe("PR #132 · 1 check failed");
+  });
 });
 
 it("keeps the last good read when a later one fails, and drops nothing it did not replace", () => {

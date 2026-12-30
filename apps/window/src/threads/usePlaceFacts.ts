@@ -3,9 +3,10 @@
 
 import {
   branchOf,
-  checkCounts,
+  failedOnHead,
   type PlaceFacts,
-  type RequestRead,
+  type RequestFacts,
+  requestStateNow,
   type ThreadWireEvent,
   threadJourney,
   type ViewSnapshot,
@@ -14,12 +15,12 @@ import { useEffect, useMemo, useRef } from "react";
 import { useStore } from "zustand";
 import { codeLink, programRepository, serviceRepository } from "../components/repository/homes.js";
 import { changesStore } from "../panels/thread/changes-store.js";
-import { publicationStore } from "../panels/thread/publication-store.js";
+import { type PublicationState, publicationStore } from "../panels/thread/publication-store.js";
 import { clockTime } from "../time.js";
 import { requestReads } from "./request-line.js";
 import { requestInSweep, requestKey } from "./request-ownership.js";
 import { PROGRAM } from "./scopes.js";
-import type { ThreadSummary } from "./store.js";
+import { type ThreadSummary, threadStore } from "./store.js";
 
 const HOST_REPOSITORIES: Readonly<Record<string, string>> = {
   template: "osdu-spi",
@@ -69,25 +70,84 @@ function sweptAt(body: Body, scope: string, request: ThreadSummary["thread"]["re
   const state = row.state !== "open" ? "finished" : row.draft ? "draft" : "open";
   const finished =
     row.state === "open" ? undefined : ({ as: row.state, at: row.finishedAt } as const);
-  return { state, at: pulls?.at, finished } as const;
+  const failed = row.state === "open" ? row.checks.failed.length : undefined;
+  return { state, at: pulls?.at, finished, failed } as const;
 }
 
-/** What the newest sweep says of a request; nothing until one read it. */
-export const sweptRequest = (...asked: Parameters<typeof sweptAt>) => sweptAt(...asked)?.state;
-
-/** How many checks failed on a thread's open request: as the forge last said, else as the sweep did. */
-export function failedChecks(
+/** The thread with its request as the host last read it, and what the newest read says of that request. */
+function currentRequest(
+  { thread }: ThreadSummary,
+  publication: PublicationState | undefined,
+  readAt: number,
   body: Body,
-  scope: string,
-  request: ThreadSummary["thread"]["request"],
-  read: RequestRead | undefined,
-): number | undefined {
-  if (!request) return undefined;
-  if (read?.last) return checkCounts(read.last.rows).failed;
-  const key = requestKey(request.url);
-  const pulls = body?.services?.find(({ service }) => service === scope)?.work?.pulls;
-  const row = pulls?.rows.find(({ url }) => requestKey(url) === key);
-  return row?.state === "open" ? row.checks.failed.length : undefined;
+) {
+  const ready = publication?.state === "ready" ? publication : undefined;
+  const request = ready?.request ?? thread.request;
+  const swept = sweptAt(body, thread.scope, request);
+  const sweptLast = Date.parse(swept?.at ?? "") > readAt;
+  return {
+    thread: request ? { ...thread, request } : thread,
+    // The later read decides; the host asks the forge about no request a thread started from.
+    requestState:
+      !request || !ready || sweptLast || thread.landsIn?.target === "request"
+        ? swept?.state
+        : ready.opens !== "none"
+          ? ("finished" as const)
+          : swept?.state === "finished"
+            ? ("open" as const)
+            : swept?.state,
+    swept,
+  };
+}
+
+/** The newest push a journal holds of the branch the thread has now. */
+function lastPush(events: readonly ThreadWireEvent[] | undefined) {
+  if (!events?.length) return "not read";
+  for (let at = events.length - 1; at >= 0; at--) {
+    const event = events[at];
+    if (event?.type === "thread.pushed") return event;
+    if (event?.type === "thread.landed" || event?.type === "thread.discarded") return undefined;
+  }
+  return undefined;
+}
+
+/** A thread's request as the rail has it: which one it is, its state and its newest head's failures. */
+export function useThreadRequest(
+  summary: ThreadSummary,
+  body: Body,
+): {
+  thread: ThreadSummary["thread"];
+  state: PlaceFacts["requestState"];
+  failed: number | undefined;
+} {
+  const { id } = summary;
+  const publication = useStore(publicationStore, (state) => state.publications[id]);
+  const readAt = useStore(publicationStore, (state) => state.readAt[id] ?? 0);
+  const requestRead = useStore(requestReads, (state) => state.reads[id]);
+  const { pushedHead } = summary.thread;
+  const pushed = useStore(threadStore, (state) =>
+    pushedHead ? lastPush(state.events[id]) : undefined,
+  );
+  return useMemo(() => {
+    const { thread, requestState, swept } = currentRequest(summary, publication, readAt, body);
+    // Without its journal, the head on record was pushed no later than the last the thread did.
+    const push = pushed === "not read" ? { head: pushedHead, at: summary.updatedAt } : pushed;
+    const facts: RequestFacts = {
+      thread,
+      journey: push ? { push } : {},
+      requestState,
+      requestSweptAt: swept?.at,
+      requestRead,
+    };
+    const failed = failedOnHead(facts);
+    // The sweep names no head, so it speaks for this one only when it read after the push.
+    const current = !push || Date.parse(swept?.at ?? "") > push.at;
+    return {
+      thread,
+      state: requestStateNow(facts),
+      failed: failed !== "not read" ? failed : current ? swept?.failed : undefined,
+    };
+  }, [summary, publication, readAt, body, requestRead, pushed, pushedHead]);
 }
 
 export const placeScope = (scope: string): PlaceFacts["scope"] =>
@@ -147,12 +207,8 @@ export function usePlaceFacts(
   const journey = useMemo(() => threadJourney(events ?? []), [events]);
   return useMemo(() => {
     if (!summary) return undefined;
-    const ready = publication?.state === "ready" ? publication : undefined;
-    const request = ready?.request ?? summary.thread.request;
-    const thread = request ? { ...summary.thread, request } : summary.thread;
+    const { thread, requestState, swept } = currentRequest(summary, publication, readAt, body);
     const scope = placeScope(thread.scope);
-    const swept = sweptAt(body, thread.scope, request);
-    const sweptLast = Date.parse(swept?.at ?? "") > readAt;
     return {
       scope,
       thread,
@@ -160,15 +216,7 @@ export function usePlaceFacts(
       changes: read,
       publication,
       ...(scope === "program" ? {} : repositories(thread.scope, body)),
-      // The later read decides; the host asks the forge about no request a thread started from.
-      requestState:
-        !request || !ready || sweptLast || thread.landsIn?.target === "request"
-          ? swept?.state
-          : ready.opens !== "none"
-            ? "finished"
-            : swept?.state === "finished"
-              ? "open"
-              : swept?.state,
+      requestState,
       requestSweptAt: swept?.at,
       finished: swept?.finished,
       requestRead,

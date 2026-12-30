@@ -10,9 +10,8 @@ import { shiftShortcutLabel } from "../../app/shortcuts.js";
 import { changesStore } from "../../panels/thread/changes-store.js";
 import { watchStore } from "../../store/watch.js";
 import { jobsStore } from "../../threads/jobs-store.js";
-import { requestReads } from "../../threads/request-line.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
-import { failedChecks, sweptRequest } from "../../threads/usePlaceFacts.js";
+import { useThreadRequest } from "../../threads/usePlaceFacts.js";
 import { useNow } from "../evidence/useNow.js";
 import { age } from "../evidence/words.js";
 import { Icon } from "../icons/Icon.js";
@@ -101,14 +100,13 @@ export function ThreadRow({
   const snapshot = useStore(watchStore, (state) => state.snapshot);
   const files = useStore(changesStore, ({ changes }) => changeCounts(changes[thread.id])?.files);
   const jobs = useStore(jobsStore, ({ lists }) => lists[thread.id]);
-  const read = useStore(requestReads, ({ reads }) => reads[thread.id]);
-  const { scope, request } = thread.thread;
+  const request = useThreadRequest(thread, snapshot?.body);
   const sub =
     group &&
-    threadSub(thread, group, {
+    threadSub({ ...thread, thread: request.thread }, group, {
       files,
-      request: sweptRequest(snapshot?.body, scope, request),
-      failed: failedChecks(snapshot?.body, scope, request, read),
+      request: request.state,
+      failed: request.failed,
       jobs: runningJobs(jobs),
     });
   const settle = () =>

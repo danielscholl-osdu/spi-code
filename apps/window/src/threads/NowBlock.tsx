@@ -51,7 +51,7 @@ function NowJob({
     own,
     unreported: isUnreported(job, working, now),
   });
-  const { name, code, control, detail, mark, opens, tone } = view;
+  const { name, code, control, detail, mark, note, opens, tone } = view;
   const stop = (event: MouseEvent<HTMLButtonElement>) => {
     // The control goes once pressed, so focus stays with the block.
     event.currentTarget.closest<HTMLElement>(".now-block")?.focus({ preventScroll: true });
@@ -101,9 +101,14 @@ function NowJob({
       </div>
       {(detail || opens) && (
         <div className="now-detail">
-          {detail && (
+          {detail && !note && (
             <span className={detail.code && "job-code"} data-tone={detail.tone} title={detail.text}>
               {detail.text}
+            </span>
+          )}
+          {detail && note && (
+            <span>
+              <JobParts parts={[detail, { text: note }]} />
             </span>
           )}
           {opens && (

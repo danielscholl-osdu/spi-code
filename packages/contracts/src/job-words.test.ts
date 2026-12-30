@@ -325,12 +325,26 @@ describe("what an ended job says", () => {
     );
   });
 
-  it("gives an old wait with no ending no verdict, whatever its outcome says", () => {
-    expect(words(ended({ outcome: "succeeded" }, waiting))).toMatchObject({
+  it("gives an old wait with no ending or no request no verdict, whatever its outcome says", () => {
+    const { wait: _, ...unnamed } = waiting;
+    const neutral = {
       tone: "quiet",
+      now: "Ended · waited 3m 44s",
+      detail: undefined,
+      opens: undefined,
       mark: "wait",
-      line: "PR #132's checks · 09:04 · ended · waited 3m 44s",
-    });
+      red: [],
+    };
+    for (const outcome of ["succeeded", "failed", "cancelled"] as const) {
+      const old = { outcome, exitCode: outcome === "failed" ? 1 : null, lastLine: "x" };
+      expect(words(ended(old, waiting))).toEqual({ ...neutral, line: "PR #132's checks · 09:04" });
+      expect(words(ended(old, unnamed))).toEqual({ ...neutral, line: "PR checks · 09:04" });
+      expect(words(ended({ ...old, ending: "quit" }, unnamed)).line).toBe("PR checks · 09:04");
+    }
+    const live = { ...unnamed, state: "running" } as JobSummary;
+    expect(words(live)).toMatchObject({ detail: undefined, opens: undefined });
+    expect(sidebarJobWords([live, running])).toBe("Running spi test legal");
+    expect(sidebarJobWords([live])).toBe("Waiting on checks");
   });
 
   it("claims no counts for a wait stopped before it read, nor done while something is unfinished", () => {
@@ -352,9 +366,19 @@ describe("what an ended job says", () => {
       ...context,
       unreported: true,
     });
-    expect([view.detail?.text, view.line.note]).toEqual(
-      Array(2).fill("Copilot reads this when you next send"),
+    const note = "Copilot reads this when you next send";
+    expect([view.detail?.text, view.note, view.line.note]).toEqual([note, undefined, note]);
+    const failed = ended(
+      { ending: "failed", outcome: "failed", checks: read(rows(1, 0, 14)), delivery: "held" },
+      waiting,
     );
+    expect(jobView(failed, { ...context, own, unreported: true })).toMatchObject({
+      detail: { text: "Check Code Quality", tone: "error" },
+      note,
+      line: { note },
+    });
+    const unnamed = { ...failed, checks: read([]) };
+    expect(jobView(unnamed, { ...context, own, unreported: true }).detail?.text).toBe(note);
   });
 });
 

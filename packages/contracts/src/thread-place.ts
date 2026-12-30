@@ -3,7 +3,13 @@
 
 import type { Card } from "./cards.js";
 import { sameRequest, shortSha } from "./job-words.js";
-import { type CheckRead, checkCounts, checkCountWords, type RequestChecks } from "./jobs.js";
+import {
+  type CheckCounts,
+  type CheckRead,
+  checkCounts,
+  checkCountWords,
+  type RequestChecks,
+} from "./jobs.js";
 import type { ThreadMessageSchema, ThreadWireEvent } from "./threads.js";
 
 type Wire = ReturnType<(typeof ThreadMessageSchema)["parse"]>;
@@ -360,19 +366,56 @@ const ownRequest = (request: NonNullable<Definition["request"]>) => ({
   number: request.requestNumber,
 });
 
+/** What says which request a thread has, its head, its state and its checks. */
+export type RequestFacts = Pick<
+  PlaceFacts,
+  "thread" | "requestState" | "requestSweptAt" | "requestRead"
+> & { journey: { push?: { head?: string | undefined; at: number } } };
+
 /** The read that belongs to the thread's request as it stands now, not to one before it. */
-function ownRead(facts: PlaceFacts): RequestRead | undefined {
+function ownRead(facts: RequestFacts): RequestRead | undefined {
   const { requestRead, thread } = facts;
   if (!requestRead?.request || !thread.request) return undefined;
   return sameRequest(requestRead.request, ownRequest(thread.request)) ? requestRead : undefined;
 }
 
 /** The request's head as last known: the newer of the last read and the thread's own push. */
-export function requestHead(facts: PlaceFacts): string | undefined {
+export function requestHead(facts: RequestFacts): string | undefined {
   const { push } = facts.journey;
   const read = ownRead(facts);
   const latest = read?.latest?.head ? read.latest : read?.last;
   return push?.head && push.at > (latest?.at ?? 0) ? push.head : latest?.head;
+}
+
+/** The last good read, while it is of the request's newest head. */
+function headRead(facts: RequestFacts) {
+  const last = ownRead(facts)?.last;
+  return last && last.head === requestHead(facts) ? last : undefined;
+}
+
+/** The state the forge gave with its read, unless a sweep read the request later. */
+function forgeState(facts: RequestFacts) {
+  const { requestState, requestSweptAt } = facts;
+  const read = ownRead(facts);
+  const later = Date.parse(requestSweptAt ?? "") > (read?.latest?.at ?? 0);
+  return later && requestState !== undefined ? undefined : read?.request?.state;
+}
+
+/** Whether the thread's request is open, a draft or finished, by whichever read it last. */
+export function requestStateNow(facts: RequestFacts): PlaceFacts["requestState"] {
+  const said = forgeState(facts);
+  return said === "merged" || said === "closed" ? "finished" : (said ?? facts.requestState);
+}
+
+/**
+ * How many checks failed on the open request's newest head. "not read" where the forge gave no
+ * checks for any head of it, so the sweep is the only one that could say.
+ */
+export function failedOnHead(facts: RequestFacts): number | "not read" | undefined {
+  if (requestStateNow(facts) === "finished") return undefined;
+  if (!ownRead(facts)?.last) return "not read";
+  const read = headRead(facts);
+  return read && checkCounts(read.rows).failed;
 }
 
 export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefined {
@@ -387,7 +430,7 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
     lead: `No result for ${shortSha(sha)} yet`,
     failed: [],
   });
-  const last = read?.last?.head === head ? read?.last : undefined;
+  const last = headRead(facts);
   const latest =
     read?.latest && (!push || read.latest.at >= push.at || last) ? read.latest : undefined;
   if (!last) {
@@ -401,7 +444,12 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
       };
     return push?.head && head === push.head ? none(push.head) : undefined;
   }
-  if (last.rows.length === 0 && push?.head === last.head && last.at - push.at < EMPTY_GRACE_MS)
+  if (
+    last.settled &&
+    last.rows.length === 0 &&
+    push?.head === last.head &&
+    last.at - push.at < EMPTY_GRACE_MS
+  )
     return none(last.head);
   const counts = checkCounts(last.rows);
   const unfinished = counts.running > 0 || !last.settled;
@@ -417,24 +465,23 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
     .map(({ name, link }) => ({ name, url: link ?? `${request.url}/checks` }));
   const more =
     rows.length > ROWS ? { more: { count: rows.length - ROWS, url: `${request.url}/checks` } } : {};
-  // Something on the head is unfinished that no row shows yet.
-  const words = [
-    ...(unfinished && !counts.running ? ["running"] : []),
-    ...(counts.failed + counts.running + counts.done || !unfinished
-      ? [checkCountWords(counts)]
-      : []),
-  ].join(" · ");
+  // Something on the head can be unfinished that no row shows yet.
+  const said = (of: CheckCounts) =>
+    unfinished && !of.running
+      ? [of.failed && `${of.failed} failed`, "running", of.done && `${of.done} done`]
+          .filter(Boolean)
+          .join(" · ")
+      : checkCountWords(of);
+  const words = said(counts);
   if (stale) return { tone: "quiet", mark: "waiting", lead: `${words} · ${at}`, failed, ...more };
   if (counts.failed) {
     return {
       tone: "error",
       mark: "failed",
       lead: `${counts.failed} failed`,
-      rest: [
-        ...(unfinished && !counts.running ? ["running"] : []),
-        ...(counts.running || counts.done ? [checkCountWords({ ...counts, failed: 0 })] : []),
-        when,
-      ].join(" · "),
+      rest: [...(unfinished || counts.done ? [said({ ...counts, failed: 0 })] : []), when].join(
+        " · ",
+      ),
       failed,
       ...more,
     };
@@ -446,10 +493,10 @@ export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefin
 
 /** "merged 09:20" or "closed", as the forge or the sweep said; undefined while it is not finished. */
 function finishedWord(facts: PlaceFacts): string | undefined {
-  const { requestState, finished, clock } = facts;
-  const said = ownRead(facts)?.request?.state;
+  const { finished, clock } = facts;
+  if (requestStateNow(facts) !== "finished") return undefined;
+  const said = forgeState(facts);
   const as = said === "merged" || said === "closed" ? said : undefined;
-  if (said ? !as : requestState !== "finished") return undefined;
   const time = finished?.at && (!as || as === finished.as) ? [clock(finished.at)] : [];
   const word = as ?? finished?.as;
   return word ? [word, ...time].join(" ") : "merged or closed";
@@ -461,7 +508,7 @@ function requestWords(facts: PlaceFacts, unread: boolean): string {
   const ready = readyOf(facts);
   const done = finishedWord(facts);
   if (done) return done;
-  const said = ownRead(facts)?.request?.state;
+  const said = forgeState(facts);
   if (said) return said;
   const word = isDraft(facts) ? "draft" : "open";
   if (requestState !== undefined && requestState !== "finished")

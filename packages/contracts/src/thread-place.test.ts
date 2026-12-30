@@ -316,6 +316,40 @@ describe("the request line", () => {
       ["fork", open, "waiting", "No result for bbbbbbb yet"],
     ],
     [
+      "a new head with nothing listed and a workflow unfinished",
+      over(good([], { settled: false }), undefined, { journey: push(PUSHED, minutes(1.5)) }),
+      ["work", open, "spin", "running · reading every minute"],
+    ],
+    [
+      "a failure while something no row shows is unfinished",
+      over(good(rows(1, 0, 14), { settled: false })),
+      ["error", open, "failed", "1 failed · running · 14 done · reading every minute"],
+    ],
+    [
+      "the same failure, read a while ago",
+      over(good(rows(1, 0, 14), { settled: false, at: minutes(5) })),
+      ["fork", open, "waiting", `1 failed · running · 14 done · read @${minutes(5)}`],
+    ],
+    [
+      "one failure alone, settled",
+      over(good(rows(1, 0, 0))),
+      ["error", open, "failed", `1 failed · read @${minutes(1)}`],
+    ],
+    [
+      "closed, by a sweep later than the read that said open",
+      over(good(rows(1, 0, 14)), undefined, {
+        requestRead: {
+          request: { ...request, state: "open" },
+          last: good(rows(1, 0, 14)),
+          latest: good(rows(1, 0, 14)),
+        },
+        requestState: "finished",
+        requestSweptAt: new Date(minutes(0)).toISOString(),
+        finished: { as: "closed", at: "2026-12-30T09:25:00Z" },
+      }),
+      ["error", "into main · closed 09:25", "failed", `1 failed · 14 done · read @${minutes(1)}`],
+    ],
+    [
       "merged, by the read, with the sweep's time",
       over(good(rows(0, 0, 15)), undefined, {
         requestRead: {

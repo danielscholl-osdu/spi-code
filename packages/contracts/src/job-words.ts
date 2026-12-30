@@ -38,6 +38,8 @@ export interface JobView {
   state: readonly JobPart[];
   /** The one line under it: the newest output, a wait's head, a reason. */
   detail?: JobPart;
+  /** Said beside the detail, when it must not take its place. */
+  note?: string;
   control?: "Stop" | "Stop waiting" | "Cancel";
   /** The side panel tab that holds the rest. */
   opens?: "log" | "checks";
@@ -72,11 +74,11 @@ export function elapsed(ms: number): string {
 }
 
 export const shortSha = (sha: string) => sha.slice(0, 7);
-const waitOf = ({ kind, wait }: Pick<JobNamed, "kind" | "wait">) =>
-  kind === "wait" ? wait : undefined;
+/** An old record of a wait may name no request, and is still no command. */
+const isWait = ({ kind }: Pick<JobNamed, "kind">) => kind === "wait";
 export function jobName(job: JobNamed): string {
-  const wait = waitOf(job);
-  return wait ? `PR #${wait.number}'s checks` : (job.label ?? ["spi", ...job.argv].join(" "));
+  if (isWait(job)) return job.wait ? `PR #${job.wait.number}'s checks` : "PR checks";
+  return job.label ?? ["spi", ...job.argv].join(" ");
 }
 
 export const sameRequest = (
@@ -185,12 +187,14 @@ const lowerFirst = (text: string) => `${text.charAt(0).toLowerCase()}${text.slic
 const inLine = (parts: readonly JobPart[]) =>
   parts.map((part, at) => (at ? part : { ...part, text: lowerFirst(part.text) }));
 
-function waitEnd(job: EndedJob, wait: Wait, { clock }: JobContext): Said {
+function waitEnd(job: EndedJob, wait: Wait | undefined, { clock }: JobContext): Said {
   const { checks, ending } = job;
-  const head = shortSha(wait.head);
   const waited = `waited ${elapsed(job.endedAt - job.startedAt)}`;
   const at = clock(job.endedAt);
   const quiet = { tone: "quiet", lineMark: "wait" } as const;
+  const unproven: Said = { ...quiet, state: [plain(`Ended · ${waited}`)], line: [] };
+  if (!wait) return unproven;
+  const head = shortSha(wait.head);
   const opens = checks?.state === "read" ? ({ opens: "checks" } as const) : {};
   const failed = rowsOf(checks)?.filter(({ group }) => group === "failed") ?? [];
   switch (ending) {
@@ -270,38 +274,37 @@ function waitEnd(job: EndedJob, wait: Wait, { clock }: JobContext): Said {
       return { ...quiet, ...opens, state: words, detail: plain(waited), line: inLine(words) };
     }
     default:
-      return {
-        ...quiet,
-        ...opens,
-        state: [plain(`Ended · ${waited}`)],
-        line: [plain(`ended · ${waited}`)],
-      };
+      return unproven;
   }
 }
 
 /** Every word a job says, in the now block and on its line. */
 export function jobView(job: JobSummary, context: JobContext): JobView {
   const { now, clock, stopping, lost, unreported, own } = context;
-  const wait = waitOf(job);
+  const { wait } = job;
+  const waits = isWait(job);
   const name = jobName(job);
-  const code = !wait;
+  const code = !waits;
   const named: JobPart = code ? { text: name, code: true } : plain(name);
   const base = {
     jobId: job.jobId,
     name,
     code,
-    icon: wait ? "wait" : "command",
+    icon: waits ? "wait" : "command",
     live: false,
   } as const;
   const started = plain(clock(job.startedAt));
   if (job.state === "ended") {
-    const { lineMark, line, neverRan, detail, ...said } = wait
+    const { lineMark, line, neverRan, detail, ...said } = waits
       ? waitEnd(job, wait, context)
       : commandEnd(job, context);
+    const failedCheck = job.ending === "failed" ? detail : undefined;
+    const under = unreported ? (failedCheck ?? plain(UNREPORTED)) : detail;
     return {
       ...base,
       ...said,
-      ...(unreported ? { detail: plain(UNREPORTED) } : detail ? { detail } : {}),
+      ...(under ? { detail: under } : {}),
+      ...(unreported && failedCheck ? { note: UNREPORTED } : {}),
       line: {
         mark: lineMark,
         parts: [...(code && !neverRan ? [plain("Ran ")] : []), named, started, ...line],
@@ -326,13 +329,16 @@ export function jobView(job: JobSummary, context: JobContext): JobView {
       ...(stopping ? {} : { control: "Cancel" }),
       line: { mark: "wait", parts: [plain(stopping ? "Cancelling " : "Queued "), named, started] },
     };
-  const target = wait && {
-    detail: plain(
-      [...(sameRequest(own, wait) ? [] : [wait.repository]), `head ${shortSha(wait.head)}`].join(
-        " · ",
-      ),
-    ),
-  };
+  const under = !waits
+    ? ({ ...outputOf(job), opens: "log" } as const)
+    : wait && {
+        detail: plain(
+          [
+            ...(sameRequest(own, wait) ? [] : [wait.repository]),
+            `head ${shortSha(wait.head)}`,
+          ].join(" · "),
+        ),
+      };
   if (stopping)
     return {
       ...base,
@@ -340,10 +346,10 @@ export function jobView(job: JobSummary, context: JobContext): JobView {
       mark: "spin",
       live: true,
       state: [plain(`Stopping… · ${took}`)],
-      ...(target ?? { ...outputOf(job), opens: "log" }),
+      ...under,
       line: {
         mark: "spin",
-        parts: [plain(wait ? "Stopping the wait on " : "Stopping "), named, started, plain(took)],
+        parts: [plain(waits ? "Stopping the wait on " : "Stopping "), named, started, plain(took)],
       },
     };
   return {
@@ -351,12 +357,12 @@ export function jobView(job: JobSummary, context: JobContext): JobView {
     tone: "work",
     mark: "spin",
     live: true,
-    state: [plain(`${wait ? "Waiting" : "Running"} · ${took}`)],
-    control: wait ? "Stop waiting" : "Stop",
-    ...(target ?? { ...outputOf(job), opens: "log" }),
+    state: [plain(`${waits ? "Waiting" : "Running"} · ${took}`)],
+    control: waits ? "Stop waiting" : "Stop",
+    ...under,
     line: {
       mark: "spin",
-      parts: [plain(wait ? "Waiting on " : "Running "), named, started, plain(took)],
+      parts: [plain(waits ? "Waiting on " : "Running "), named, started, plain(took)],
     },
   };
 }
@@ -373,7 +379,7 @@ export function nowJobs(
   const held = jobs.filter((job) => {
     if (job.state !== "ended") return true;
     if ((job.delivery ?? "reported") === "reported" || job.ending === "head_moved") return false;
-    const wait = waitOf(job);
+    const { wait } = job;
     return !(wait && sameRequest(wait, current) && current?.head !== wait.head);
   });
   const queued = (job: JobSummary) => (job.state === "queued" ? 1 : 0);
@@ -395,7 +401,7 @@ export const isUnreported = (job: JobSummary, working: boolean, now: number): bo
 export const runningJobs = (jobs: readonly JobSummary[] | undefined): JobSummary[] =>
   (jobs ?? [])
     .filter(({ state }) => state === "running")
-    .sort((a, b) => (waitOf(a) ? 1 : 0) - (waitOf(b) ? 1 : 0) || a.startedAt - b.startedAt);
+    .sort((a, b) => (isWait(a) ? 1 : 0) - (isWait(b) ? 1 : 0) || a.startedAt - b.startedAt);
 
 /** What shows a running job already, so the chip need not. */
 export interface JobsOnScreen {
@@ -418,14 +424,14 @@ export function chipParts(jobs: readonly JobSummary[], now: number): JobPart[] {
   const [job] = jobs;
   if (!job) return [];
   const part = (each: JobSummary): JobPart =>
-    waitOf(each) ? plain(jobName(each)) : { text: jobName(each), code: true };
+    isWait(each) ? plain(jobName(each)) : { text: jobName(each), code: true };
   if (jobs.length > 1)
     return [
       plain(`${jobs.length} running · `),
       ...jobs.flatMap((each, at) => (at ? [plain(", "), part(each)] : [part(each)])),
     ];
   const took = elapsed(now - job.startedAt);
-  return waitOf(job)
+  return isWait(job)
     ? [plain("Waiting on "), part(job), plain(` · ${took}`)]
     : [part(job), plain(` running · ${took}`)];
 }
@@ -435,14 +441,14 @@ export function runningWords(jobs: readonly JobSummary[]): string | undefined {
   const [job] = jobs;
   if (!job) return undefined;
   if (jobs.length > 1) return `${jobs.length} running: ${jobs.map(jobName).join(", ")}`;
-  return waitOf(job) ? `waiting on ${jobName(job)}` : `${jobName(job)} running`;
+  return isWait(job) ? `waiting on ${jobName(job)}` : `${jobName(job)} running`;
 }
 
 /** What a sidebar row leads with while the thread's work runs; a command says more than a wait. */
 export function sidebarJobWords(work: readonly JobNamed[] | undefined): string {
-  const job = work?.find((each) => !waitOf(each)) ?? work?.[0];
+  const job = work?.find((each) => !isWait(each)) ?? work?.[0];
   if (!job) return "A job is running";
-  return waitOf(job) ? "Waiting on checks" : `Running ${jobName(job)}`;
+  return isWait(job) ? "Waiting on checks" : `Running ${jobName(job)}`;
 }
 
 /** " · " between a line's parts, except after a word that leads into the next. */
@@ -462,7 +468,7 @@ export function jobNews(
     const was = known.get(job.jobId);
     if (job.state === was) return [];
     if (job.state === "running")
-      return [waitOf(job) ? `Waiting on ${jobName(job)}` : `${jobName(job)} started`];
+      return [isWait(job) ? `Waiting on ${jobName(job)}` : `${jobName(job)} started`];
     if (job.state === "queued") return [];
     return [partsText(jobView(job, { now: job.endedAt, clock }).line.parts)];
   });

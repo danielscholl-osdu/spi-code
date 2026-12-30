@@ -1030,6 +1030,12 @@ it("places a job by when its turn started, and draws one a running spi call may 
     "turn:u2:",
     "job:u2:j2",
   ]);
+  expect(order([{ ...job("j2", 220), queuedAt: 150 }, job("j1", 160)])).toEqual([
+    "turn:u1:",
+    "job:u1:j2",
+    "job:u1:j1",
+    "turn:u2:",
+  ]);
   expect(
     ledgerJobs(entries, threadId, [job("j2", 220)]).filter(({ kind }) => kind === "call"),
   ).toEqual([expect.objectContaining({ id: "s9", name: "spi", status: "running" })]);
