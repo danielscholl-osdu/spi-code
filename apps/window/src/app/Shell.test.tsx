@@ -217,7 +217,7 @@ it("names every navigated place in the centre header and keeps it in the documen
     }
     for (const [hash, label, opens] of [
       ["#service/legal", "legal", "legal opens after the first sweep."],
-      ["#release/2026-10", "Today", "Release 2026-10 opens after the first sweep."],
+      ["#release/2026-10", "Today", "Releases opens after the first sweep."],
     ] as const) {
       await act(async () => {
         window.location.hash = hash;
@@ -505,10 +505,6 @@ it("opens the footer sweep Evidence as the whole sweep's page", async () => {
 });
 
 it.each([
-  ["releases/shared-components", "#today/releases/shared-components", "#shared-components"],
-  ["today/releases/forming-releases", "#today/releases/forming-releases", "#forming-releases"],
-  ["release/2026-10", "#today/releases/2026-10", ".release-month-head h2"],
-  ["today/releases/2026-10", "#today/releases/2026-10", ".release-month-head h2"],
   ["environment/7-days", "#today/stack/7-days", ".env-section-label"],
   ["today/stack/7-days", "#today/stack/7-days", ".env-section-label"],
 ])(

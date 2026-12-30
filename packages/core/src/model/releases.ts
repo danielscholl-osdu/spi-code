@@ -16,6 +16,7 @@ import {
 import { CORE_LIB_REPO, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import { names, plural } from "../util.js";
+import { changelogLines, FLEET_TAG } from "./changelog.js";
 
 export type ComponentKind = "template" | "stack" | "library" | "service";
 export type ChangeType = "breaking" | "new" | "improved" | "fixed" | "security";
@@ -160,17 +161,6 @@ function sectionType(heading: string): ChangeType | undefined {
   return undefined;
 }
 
-// Links, commit refs and PR numbers are for maintainers; consumers read the sentence.
-export function plainLine(text: string): string {
-  return text
-    .replace(/\s*\(\[[0-9a-f]{7,40}\]\([^)]*\)\)/gi, "")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/\s*\((#\d+[,\s]*)+\)/g, "")
-    .replace(/^(\[[^\]]+\]\s*)+/, "")
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
 export interface BodyLine {
   type: ChangeType;
   text: string;
@@ -186,26 +176,14 @@ interface SectionLine {
 }
 
 function sectionLines(body: string): SectionLine[] {
-  const out: SectionLine[] = [];
-  let section: ChangeType | undefined;
-  let inSection = false;
-  for (const raw of body.split("\n")) {
-    const heading = /^#{2,4}\s+(.*)$/.exec(raw);
-    if (heading) {
-      inSection = /^#{3,4}/.test(raw);
-      section = inSection ? sectionType(heading[1] ?? "") : undefined;
-      continue;
-    }
-    if (!inSection) continue;
-    const item = /^\s{0,1}[*-]\s+(?:\*\*([^*]+?):?\*\*:?\s*)?(.+)$/.exec(raw);
-    if (!item) continue;
-    const scope = item[1]?.trim();
-    const text = plainLine(item[2] ?? "");
-    if (!text || NOISE.some((re) => re.test(text))) continue;
-    const dep = scope === "deps" || /^bump\b/i.test(text);
-    out.push({ section, text, dep, ...(scope ? { scope } : {}) });
-  }
-  return out;
+  return changelogLines(body)
+    .filter(({ text }) => !NOISE.some((re) => re.test(text)))
+    .map(({ heading, text, scope }) => ({
+      section: sectionType(heading),
+      text,
+      dep: scope === "deps" || /^bump\b/i.test(text),
+      ...(scope ? { scope } : {}),
+    }));
 }
 
 function lineType(section: ChangeType | undefined, text: string): ChangeType | undefined {
@@ -454,7 +432,7 @@ export function monthFacts(reads: ReleaseReads, month: string, now: Date, contex
 
   for (const repo of RELEASE_REPOS) {
     const known = reads.releases[repo];
-    const list = known ?? [];
+    const list = (known ?? []).filter(({ tag }) => !FLEET_TAG.test(tag));
     const created = reads.created[repo];
     if (created && Date.parse(created) >= end.getTime()) continue;
     if (!created && known && list.length === 0) continue;

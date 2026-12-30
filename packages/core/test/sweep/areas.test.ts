@@ -348,6 +348,43 @@ test("the releases read keeps the body of each open release PR the github area l
   });
 });
 
+test("a release GitHub shows after the last releases read is read in the same sweep, once", async () => {
+  const h = harness();
+  const RELEASED = "2026-10-14T00:03:00.000Z";
+  let released = false;
+  let ledgerReads = 0;
+  h.setRoute((cmd, args) => {
+    const query = args.find((a) => a.startsWith("query=")) ?? "";
+    if (cmd === "gh" && args.some((a) => a.startsWith("repos/owner/partition/releases?")))
+      ledgerReads += 1;
+    if (cmd !== "gh" || !query.includes("r_fork0:")) return undefined;
+    const r_fork0 = {
+      nameWithOwner: "owner/partition",
+      url: "https://github.com/owner/partition",
+      pullRequests: { totalCount: 0, nodes: [] },
+      latestRelease: released
+        ? { tagName: "v1.1.0", publishedAt: RELEASED, url: "https://github.com/owner/partition" }
+        : null,
+    };
+    const spicodeBudget = { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" };
+    return { stdout: JSON.stringify({ data: { r_fork0, spicodeBudget } }), stderr: "", exit: 0 };
+  });
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  h.advance(120_000);
+  await sweeper.sweep();
+  const settled = ledgerReads;
+  released = true;
+  h.advance(120_000);
+  await sweeper.sweep();
+  expect(sweeper.facts.github.data?.repos["owner/partition"]?.release?.tag).toBe("v1.1.0");
+  expect(ledgerReads).toBeGreaterThan(settled);
+  const once = ledgerReads;
+  h.advance(120_000);
+  await sweeper.sweep();
+  expect(ledgerReads).toBe(once);
+});
+
 test.each(["read", "deferred", "throttled"] as const)(
   "a factory hook throwing on every event cannot change a %s sweep",
   async (outcome) => {

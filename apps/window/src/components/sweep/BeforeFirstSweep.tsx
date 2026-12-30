@@ -16,7 +16,6 @@ const PLACE_SOURCES: Readonly<Partial<Record<PlaceRoute["kind"], string>>> = {
   releases: "releases",
   security: "security",
   service: "fleet",
-  release: "releases",
 };
 
 export function ordinal(n: number): string {

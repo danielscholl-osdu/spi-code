@@ -11,7 +11,7 @@ import { jobsKey, settledJobReads, readFailedRun, readJob, readLifecycle, readRu
 import { readMainRepair } from "../collect/main-repair.js";
 import { readRadar } from "../collect/radar.js";
 import { readRolloutPage } from "../collect/rollout-page.js";
-import { ReleaseReader } from "../collect/releases.js";
+import { ReleaseReader, unreadBodies } from "../collect/releases.js";
 import { readApprovals, readForkRuns, readRun } from "../collect/runs.js";
 import { readSecurity } from "../collect/security.js";
 import { readServiceRuns } from "../collect/service-runs.js";
@@ -44,6 +44,11 @@ import {
   type SweepSource,
   type SweepReasonCode,
 } from "./sweeper.js";
+
+/** Whether this sweep found a release newer than the last releases read. */
+const releasedSince = (github: GithubFacts | undefined, at: string | undefined): boolean =>
+  Object.values(github?.repos ?? {}).some(({ release, releases }) =>
+    [release, ...(releases ?? [])].some((one) => Date.parse(one?.at ?? "") > Date.parse(at ?? "")));
 
 export interface CollectorOptions {
   readonly ctx: CoreContext;
@@ -537,7 +542,12 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       if (!throttledReason()) await readRolloutPage(input, { budget: account });
       // A read that failed or was cut by failures is due again before its interval.
       const releasesDue = due(cache.releases.at, RELEASES_EVERY_MS, clock.now(), force) ||
-        cache.releases.records.some((r) => r.failure) || isDeferred(cache, "releases");
+        cache.releases.records.some((r) => r.failure) || isDeferred(cache, "releases") ||
+        releasedSince(facts.github.data, cache.releases.at);
+      const releaseReader = () => new ReleaseReader(new Gh(exec, undefined, account), {
+        load: async () => cache.releases,
+        save: async (state) => { cache.releases = state; },
+      }, ctx);
       const throttled = releasesDue && throttledReason();
       if (throttled) {
         defer(cache, "releases", throttled.reason);
@@ -555,10 +565,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
           now: clock.now().getTime(),
         })[0];
         if (decision?.kind === "run") {
-          const reader = new ReleaseReader(new Gh(exec, undefined, account), {
-            load: async () => cache.releases,
-            save: async (state) => { cache.releases = state; },
-          }, ctx);
+          const reader = releaseReader();
           progress?.({
             kind: "source", source: "releases", state: "reading", startedAt: clock.now().toISOString(),
           });
@@ -597,6 +604,9 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
           });
         }
       } else {
+        const open = facts.github.data?.repos;
+        if (open && !throttledReason() && unreadBodies(ctx, open, cache.releases.bodies).length > 0)
+          await releaseReader().readNewBodies(open);
         progress?.({
           kind: "source", source: "releases", state: "skipped",
           endedAt: clock.now().toISOString(), code: "cadence", reason: "not due",

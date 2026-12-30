@@ -16,12 +16,12 @@ vi.hoisted(() => {
   vi.useFakeTimers({ toFake: ["Date"], now: Date.parse("2026-11-06T14:02:00Z") });
 });
 
-const internal = /\bfork_upstream\b|\bgate\s+\d+\b|\bpresses\b|\bcut\b|\bclones?\b(?!\s+URL\b)/i;
+const internal =
+  /\bfork_upstream\b|\bgate\s+\d+\b|\bpresses\b|\bcut\b(?! (?:a )?(?:release|milestone)\b)|\bclones?\b(?!\s+URL\b)/i;
 const machineTime = /\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}|\bUTC\b/;
 const placeholder = /not available yet|No settled threads yet|ships in M[3-9]/i;
 const ROW_LINES = ".service-next, .service-page .upstream-item, .service-held";
-const headlines =
-  '.place-headline, .todo-idle h3, [data-pointer$="/headline"], .release-months td:nth-child(3)';
+const headlines = '.place-headline, .todo-idle h3, [data-pointer$="/headline"]';
 const titles = [
   ".place-item-title, .place-item-sub, .place-item-next, .todo-idle h3, .todo-idle p, .todo-status, .tl-item-title, .env-repo-line-text, .env-repo-line small, .env-muted, .service-row-title, .service-section-count, .service-row-sub, .detail-title, [data-field], .inspector-related dd, .palette-label, .inbox-row-title, .inbox-sub",
   ".yours-head h2, .yours-where button, .yours-what, .today-calm",
@@ -143,7 +143,6 @@ export function textRulesOn(name: SnapshotName, read: Read) {
       { kind: "releases" },
       { kind: "security" },
       ...body.stations.map(({ service }): Route => ({ kind: "service", id: service })),
-      ...body.releases.lines.map(({ month }): Route => ({ kind: "release", month })),
     ];
     it.each(routes.map((route) => [JSON.stringify(route), route] as const))(
       "renders Today, strip, sidebar and place %s",

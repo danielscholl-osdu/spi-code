@@ -305,6 +305,65 @@ export const FormingSchema = z
       });
     }
   });
+/** What an open release PR waits on, when that is worth saying; quiet is the wait every release PR has. */
+export const ReleaseGateSchema = z.strictObject({
+  text: z.string(),
+  tone: z.enum(["bad", "warn", "work", "quiet"]),
+});
+export const NextReleaseRowSchema = z.strictObject({
+  repo: IdentifierSchema,
+  name: z.string(),
+  /** The service page its name opens; absent for a repository every service shares. */
+  service: IdentifierSchema.optional(),
+  changes: z.array(z.strictObject({ text: z.string(), breaking: z.literal(true).optional() })),
+  /** Said instead of changes, or before them for a first release. */
+  note: z.string().optional(),
+  next: IdentifierSchema.optional(),
+  major: z.literal(true).optional(),
+  pr: PrRefSchema,
+  openedAt: ObservedAtSchema,
+  gate: ReleaseGateSchema.optional(),
+  /** "2 release PRs", on each row of a repository that has more than one. */
+  several: z.string().optional(),
+});
+export const NextReleaseGroupSchema = z.strictObject({
+  id: z.enum(["code", "unread", "first", "upkeep", "shared"]),
+  title: z.string(),
+  rows: z.array(NextReleaseRowSchema).min(1),
+  /** One sentence for all its rows, which then fold behind it. */
+  sentence: z.string().optional(),
+  /** What the folded rows wait on, counted. */
+  waits: z.string().optional(),
+});
+export const CutRowSchema = z.strictObject({
+  repo: IdentifierSchema,
+  name: z.string(),
+  now: z.string(),
+  next: z.string(),
+  gate: ReleaseGateSchema.optional(),
+});
+/** What the next release holds, and the versions cutting it, or a milestone, would set. */
+export const NextReleaseSchema = z.strictObject({
+  last: z.strictObject({
+    title: z.string(),
+    detail: z.string().optional(),
+    notes: WebUrlSchema.optional(),
+    bill: WebUrlSchema.optional(),
+    since: z.string().optional(),
+  }),
+  count: z.string().optional(),
+  /** Repositories whose release PRs were not read whole, a sentence for each way. */
+  unread: z.array(z.string()),
+  groups: z.array(NextReleaseGroupSchema),
+  /** Said when no release PR is known. */
+  empty: z.string().optional(),
+  release: z.array(CutRowSchema),
+  milestone: z.strictObject({
+    title: z.string(),
+    note: z.string(),
+    rows: z.array(CutRowSchema),
+  }),
+});
 export const ReleaseLineSchema = z.strictObject({
   id: z.string(),
   month: z.string(),
@@ -353,3 +412,8 @@ export type PrRef = z.infer<typeof PrRefSchema>;
 export type ReleaseVersion = z.infer<typeof ReleaseVersionSchema>;
 export type ReleasesToday = z.infer<typeof ReleasesTodaySchema>;
 export type Forming = z.infer<typeof FormingSchema>;
+export type ReleaseGate = z.infer<typeof ReleaseGateSchema>;
+export type NextReleaseRow = z.infer<typeof NextReleaseRowSchema>;
+export type NextReleaseGroup = z.infer<typeof NextReleaseGroupSchema>;
+export type CutRow = z.infer<typeof CutRowSchema>;
+export type NextRelease = z.infer<typeof NextReleaseSchema>;

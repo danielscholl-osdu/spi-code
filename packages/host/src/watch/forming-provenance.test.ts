@@ -110,4 +110,21 @@ describe("forming release provenance", () => {
       "github",
     );
   });
+
+  it.each<AreaName>(["github", "fleet", "details"])(
+    "says the next release is not fresh when only the %s read fails",
+    (area) => {
+      const input = { ...busyInput() };
+      input.reads = {
+        ...input.reads,
+        [area]: (input.reads[area] ?? []).map((read) => ({ ...read, failure: "read failed" })),
+      };
+      const snapshot = projectWatch(input);
+      expect(snapshot.releases.next?.groups.length).toBeGreaterThan(0);
+      const failed = sourcesAt(snapshot, "/releases/next").filter(
+        ({ state }) => state === "failed",
+      );
+      expect(failed.map(({ source }) => source)).toEqual([area]);
+    },
+  );
 });

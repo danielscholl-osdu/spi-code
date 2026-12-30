@@ -94,7 +94,7 @@ Evidence is a page in the centre that says how SPI Code knows what it shows.
 - No word that does not do work. A mark's sentence is its hover and its accessible name, so no icon or colour is the only thing said.
 - Nothing to say when fine, and a count of what is not. A summary never says more than its source.
 - Core's verb names, error codes and internal names never reach the operator.
-- A feature that is not there takes no space: no "not available yet" sections.
+- A feature that is not there takes no space: no "not available yet" sections. [Cut a release](spi-code-releases.md#cut-a-release) is the one exception.
 - Times are local 24-hour clock times, with a relative hint for times ahead. An expired time is never shown as a promise.
 - A link pill opens its source in the browser and does nothing else. ⌘↵ in an opened body opens its first pill. Only HTTPS GitHub and community.opengroup.org links open.
 

@@ -60,16 +60,7 @@ function Evidence({ route }: { route: EvidenceRoute }) {
 export const DEFAULT_REGISTRY: Registry = {
   views: {
     today: (route) =>
-      gated(
-        route,
-        <Today
-          tab={route.tab}
-          station={route.station}
-          range={route.range}
-          section={route.section}
-          month={route.month}
-        />,
-      ),
+      gated(route, <Today tab={route.tab} station={route.station} range={route.range} />),
     upstream: (route) => gated(route, <Upstream stage={route.stage} />),
     service: (route) => gated(route, <ServicePage id={route.id} tab={route.tab} row={route.row} />),
     rollout: (route) => gated(route, <RolloutPlace />),

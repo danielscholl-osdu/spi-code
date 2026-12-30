@@ -16,7 +16,7 @@ Today's tabs are Overview, Forks, Template, Stack, Releases and Security. There 
 - Overview and Forks are this page's.
 - Template is the home of osdu-spi. What it shows is in [Template](spi-code-template.md).
 - Stack is the home of osdu-spi-stack and the environment. What it shows is in [Environment](spi-code-environment.md). In the window the Environment scope is called Stack.
-- Releases is in [Releases](spi-code-releases.md). A release month opens inside the tab, with a way back.
+- Releases is in [Releases](spi-code-releases.md).
 - Security is in [Security](spi-code-security.md).
 
 Upstream is a place beside Today, not a tab: [Upstream](spi-code-upstream.md).

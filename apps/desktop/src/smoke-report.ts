@@ -107,7 +107,7 @@ export const VIEW_SURFACES = [
     name: "Releases",
     route: "today/releases",
     place: "Today",
-    selector: ".today .place-in-tab[data-place-name=Releases] .place-reading",
+    selector: ".today .releases .next-table",
     designSection: "design/spi-code-window.md / Panes and width",
     qualified: false,
   },

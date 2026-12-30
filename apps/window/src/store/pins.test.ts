@@ -220,12 +220,11 @@ it("persists an unpin, a pin again and moves across a restart", async () => {
   expect(await restart()).toEqual(["schema", "legal", "file"]);
 });
 
-it("names a pin for a service only: none for Upstream, Today's tabs, the old places or a month", () => {
+it("names a pin for a service only: none for Upstream, Today's tabs or the old places", () => {
   expect(pinOf({ kind: "service", id: "line" })).toBe("line");
   expect(pinOf({ kind: "upstream" })).toBeUndefined();
   expect(pinOf({ kind: "today", tab: "forks" })).toBeUndefined();
-  expect(pinOf({ kind: "releases", section: "forming-releases" })).toBeUndefined();
+  expect(pinOf({ kind: "releases" })).toBeUndefined();
   expect(pinOf({ kind: "engineering-system" })).toBeUndefined();
   expect(pinOf({ kind: "today" })).toBeUndefined();
-  expect(pinOf({ kind: "release", month: "2026-10" })).toBeUndefined();
 });

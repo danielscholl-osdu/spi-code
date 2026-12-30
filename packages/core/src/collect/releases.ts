@@ -145,6 +145,21 @@ export const PULL_JQ = '{state, sha: .head.sha, body: (.body // "")}';
 /** Bodies read per repository on one releases read; release-please keeps one PR per branch. */
 export const BODIES_PER_REPO = 2;
 
+/** The repositories whose release PR bodies are read. */
+const bodyRepos = ({ fleet, stackRepo }: CoreContext): string[] => [...new Set([...fleet.projectRepos, stackRepo])];
+
+/** Open release PRs whose body was not read at the head they are open at; one put past the cap waits its turn. */
+export function unreadBodies(
+  ctx: CoreContext,
+  open: OpenPrs,
+  bodies: Readonly<Record<string, ReleaseBody>>,
+): { repo: string; pr: ReleasePrRef }[] {
+  return openReleasePrs(bodyRepos(ctx), open).filter(({ repo, pr }) => {
+    const held = bodies[releaseBodyKey(repo, pr.number, pr.headSha)];
+    return !held || (held.state === "not-read" && held.reason === "failed");
+  });
+}
+
 /** Every open release PR in the given repos, by the branch and label the Releases reading uses. */
 export function openReleasePrs<P extends ReleasePrRef>(
   repos: readonly string[],
@@ -181,6 +196,21 @@ export class ReleaseReader {
     return this.reading;
   }
 
+  /** Only the bodies unreadBodies names, between two whole reads. */
+  readNewBodies(openPrs: OpenPrs): Promise<void> {
+    this.reading ??= (async () => {
+      await this.load();
+      const bodies = { ...this.reads.bodies };
+      await this.readPulls(unreadBodies(this.ctx, openPrs, bodies), bodies);
+      this.reads = { ...this.reads, bodies };
+      this.savePending = true;
+      await this.save();
+    })().finally(() => {
+      this.reading = undefined;
+    });
+    return this.reading;
+  }
+
   private record(source: string, object: string, failure?: string, retained = false): void {
     const previous = this.reads.records.find((r) => r.source === source && r.object === object);
     const retainedFrom = retained
@@ -199,22 +229,25 @@ export class ReleaseReader {
     this.reads.records = this.reads.records.filter((r) => r.source !== source || r.object !== object);
   }
 
-  private async readIfDue(force: boolean, refreshPins: boolean, openPrs: OpenPrs | undefined): Promise<void> {
-    if (!this.loaded) {
-      this.dropRecord("release-state", "load");
-      try {
-        const value = await this.persist.load();
-        if (value !== undefined && value !== null) {
-          const parsed = releaseStateSchema.safeParse(value);
-          if (!parsed.success) throw new Error(`Invalid persisted release reads: ${parsed.error.message}`);
-          this.reads = parsed.data;
-          this.dropRecord("release-state", "load");
-        }
-      } catch (error) {
-        this.record("release-state", "load", errorText(error));
+  private async load(): Promise<void> {
+    if (this.loaded) return;
+    this.dropRecord("release-state", "load");
+    try {
+      const value = await this.persist.load();
+      if (value !== undefined && value !== null) {
+        const parsed = releaseStateSchema.safeParse(value);
+        if (!parsed.success) throw new Error(`Invalid persisted release reads: ${parsed.error.message}`);
+        this.reads = parsed.data;
+        this.dropRecord("release-state", "load");
       }
-      this.loaded = true;
+    } catch (error) {
+      this.record("release-state", "load", errorText(error));
     }
+    this.loaded = true;
+  }
+
+  private async readIfDue(force: boolean, refreshPins: boolean, openPrs: OpenPrs | undefined): Promise<void> {
+    await this.load();
     const last = Date.parse(this.reads.at ?? "");
     if (!force && Number.isFinite(last) && this.ctx.clock.now().getTime() - last < RELEASES_EVERY_MS) {
       if (this.savePending) await this.save();
@@ -323,22 +356,17 @@ export class ReleaseReader {
   }
 
   /**
-   * At most BODIES_PER_REPO reads per project repo: the newest release PR, then those never tried
+   * At most BODIES_PER_REPO reads per repo: the newest release PR, then those never tried
    * at their head, then the least recently tried, whether that read held or failed. A PR past the
    * cap keeps its last try at its head, read or failed, or is recorded not read as over-cap. A repo whose PR list was given keeps only what this read found;
    * one never listed keeps its entries.
    */
   private async readBodies(open: OpenPrs): Promise<Record<string, ReleaseBody>> {
-    const repos = this.ctx.fleet.projectRepos;
+    const repos = bodyRepos(this.ctx);
     const before = this.reads.bodies;
     const bodies: Record<string, ReleaseBody> = Object.fromEntries(Object.entries(before)
       .filter(([, b]) => repos.includes(b.repo) && open[b.repo] === undefined));
     const at = this.ctx.clock.now().toISOString();
-    const notRead = (repo: string, pr: ReleasePrRef, reason: "failed" | "over-cap", failure: string) => {
-      bodies[releaseBodyKey(repo, pr.number, pr.headSha)] = {
-        state: "not-read", repo, number: pr.number, sha: pr.headSha, at, reason, failure,
-      };
-    };
     const lastTry = (repo: string, pr: ReleasePrRef) => {
       const entry = before[releaseBodyKey(repo, pr.number, pr.headSha)];
       return entry?.state === "read" || entry?.reason === "failed" ? entry : undefined;
@@ -352,11 +380,24 @@ export class ReleaseReader {
       for (const { repo, pr } of queue.slice(BODIES_PER_REPO - 1)) {
         const kept = lastTry(repo, pr);
         if (kept) bodies[releaseBodyKey(repo, pr.number, pr.headSha)] = kept;
-        else notRead(repo, pr, "over-cap", `over ${BODIES_PER_REPO} release PRs read per repository`);
+        else bodies[releaseBodyKey(repo, pr.number, pr.headSha)] = {
+          state: "not-read", repo, number: pr.number, sha: pr.headSha, at, reason: "over-cap",
+          failure: `over ${BODIES_PER_REPO} release PRs read per repository`,
+        };
       }
       return [newest, ...queue.slice(0, BODIES_PER_REPO - 1)];
     });
-    await pool(reads, 4, async ({ repo, pr }) => {
+    await this.readPulls(reads, bodies);
+    return bodies;
+  }
+
+  /** Files each PR's body in the given record, under the head GitHub answers with. */
+  private async readPulls(
+    pulls: readonly { repo: string; pr: ReleasePrRef }[],
+    bodies: Record<string, ReleaseBody>,
+  ): Promise<void> {
+    const at = this.ctx.clock.now().toISOString();
+    await pool(pulls, 4, async ({ repo, pr }) => {
       try {
         const reply = pullReadSchema.safeParse(
           await this.gh.rest<unknown>(`repos/${repo}/pulls/${pr.number}`, PULL_JQ),
@@ -368,10 +409,11 @@ export class ReleaseReader {
           state: "read", repo, number: pr.number, sha: read.sha, at, body: read.body,
         };
       } catch (err) {
-        notRead(repo, pr, "failed", errorText(err));
+        bodies[releaseBodyKey(repo, pr.number, pr.headSha)] = {
+          state: "not-read", repo, number: pr.number, sha: pr.headSha, at, reason: "failed", failure: errorText(err),
+        };
       }
     });
-    return bodies;
   }
 
   /**

@@ -87,13 +87,12 @@ it.each([1, 2])(
   },
 );
 
-it("draws no control and does nothing on Upstream, Today, its tabs, a release month or an old place", async () => {
+it("draws no control and does nothing on Upstream, Today, its tabs or an old place", async () => {
   const before = stored();
   for (const route of [
     { kind: "upstream" },
     { kind: "today" },
     { kind: "today", tab: "releases" },
-    { kind: "release", month: "2026-11" },
     { kind: "environment" },
     { kind: "engineering-system" },
     { kind: "releases" },

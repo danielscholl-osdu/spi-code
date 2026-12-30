@@ -29,7 +29,7 @@ function complete(): ViewSnapshot {
     snapshot.security.read = true;
     snapshot.security.unread = [];
   }
-  delete snapshot.releases.forming;
+  if (snapshot.releases.next) snapshot.releases.next.groups = [];
   delete snapshot.releases.today;
   snapshot.briefing.lines = [];
   return snapshot;
@@ -121,7 +121,7 @@ it.each(["template", "stack", "releases", "security"] as const)(
       const fleet = snapshot.briefing.today?.fleet;
       if (fleet) fleet.environment = { state: "unread" };
     } else if (tab === "releases") {
-      snapshot.releases.forming = { state: "not-read", prs: [], notable: [], text: "Not read" };
+      snapshot.releases.next?.unread.push("Release PRs not read: Legal.");
     } else if (snapshot.security) {
       snapshot.security.read = false;
     }

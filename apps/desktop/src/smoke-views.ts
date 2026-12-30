@@ -1188,8 +1188,18 @@ export async function captureSmokeViews(
   morningPaths: Readonly<Record<Morning, string>>,
   section: (name: string) => void,
 ): Promise<SmokeShot[]> {
-  const snapshot = withServiceLists(
-    withSmokeServiceRuns(ViewSnapshotSchema.parse(JSON.parse(readFileSync(fixturePath, "utf8")))),
+  const { next } = ViewSnapshotSchema.parse(
+    JSON.parse(readFileSync(join(dirname(fixturePath), "generated", "snapshot-busy.json"), "utf8")),
+  ).releases;
+  assert(next && next.groups.length > 1, "The busy fixture must hold the next release's lists");
+  const withNextRelease = (body: ViewSnapshot): ViewSnapshot => ({
+    ...body,
+    releases: { ...body.releases, next },
+  });
+  const snapshot = withNextRelease(
+    withServiceLists(
+      withSmokeServiceRuns(ViewSnapshotSchema.parse(JSON.parse(readFileSync(fixturePath, "utf8")))),
+    ),
   );
   const recordedEnvironment = recordedChicagoSnapshot(fixturePath);
   const environmentScene = smokeEnvironment(recordedEnvironment);
@@ -2098,7 +2108,7 @@ export async function captureSmokeViews(
         fixture: (type, payload) => fixture(window, type, payload),
         setupState: ready,
       },
-      securitySnapshots(fixturePath)["1116"].snapshot,
+      withNextRelease(securitySnapshots(fixturePath)["1116"].snapshot),
     );
     section("Today tabs");
     await captureUpstream(

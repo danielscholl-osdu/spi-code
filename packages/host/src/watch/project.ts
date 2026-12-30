@@ -11,6 +11,7 @@ import {
   type Facts,
   forkReads,
   formingReleases,
+  nextRelease,
   platformReleased,
   type ReadRecord,
   type ReleaseBody,
@@ -122,6 +123,13 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     off: readsPutOff(input.reads.github ?? []),
     context: input.context,
   });
+  const next = nextRelease({
+    facts: input.facts,
+    releases: input.releases,
+    off: readsPutOff(input.reads.github ?? []),
+    now,
+    context: input.context,
+  });
   const views = serviceViews({
     forming,
     model,
@@ -173,6 +181,7 @@ export function projectWatch(input: WatchInput): ViewSnapshot {
     releases: {
       ...releases,
       forming,
+      next,
     },
     stations,
     services: viewed,

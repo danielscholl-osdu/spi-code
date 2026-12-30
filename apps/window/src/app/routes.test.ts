@@ -25,12 +25,6 @@ it.each<[string, Route, string]>([
   ["#today/stack/7-days", { kind: "today", tab: "stack", range: "7-days" }, "Today"],
   ["#today/stack/2026-11-05", { kind: "today", tab: "stack", range: "2026-11-05" }, "Today"],
   ["#today/releases", { kind: "today", tab: "releases" }, "Today"],
-  [
-    "#today/releases/shared-components",
-    { kind: "today", tab: "releases", section: "shared-components" },
-    "Today",
-  ],
-  ["#today/releases/2026-10", { kind: "today", tab: "releases", month: "2026-10" }, "Today"],
   ["#today/security", { kind: "today", tab: "security" }, "Today"],
   ["#service/legal", { kind: "service", id: "legal" }, "legal"],
   ["#service/crs-catalog", { kind: "service", id: "crs-catalog" }, "crs-catalog"],
@@ -113,16 +107,10 @@ it.each<[string, Route, Route]>([
   ["#template", { kind: "engineering-system" }, { kind: "today", tab: "template" }],
   ["#engineering-system", { kind: "engineering-system" }, { kind: "today", tab: "template" }],
   ["#releases", { kind: "releases" }, { kind: "today", tab: "releases" }],
-  [
-    "#releases/forming-releases",
-    { kind: "releases", section: "forming-releases" },
-    { kind: "today", tab: "releases", section: "forming-releases" },
-  ],
-  [
-    "#release/2026-10",
-    { kind: "release", month: "2026-10" },
-    { kind: "today", tab: "releases", month: "2026-10" },
-  ],
+  ["#releases/forming-releases", { kind: "releases" }, { kind: "today", tab: "releases" }],
+  ["#today/releases/shared-components", { kind: "releases" }, { kind: "today", tab: "releases" }],
+  ["#today/releases/2026-10", { kind: "releases" }, { kind: "today", tab: "releases" }],
+  ["#release/2026-10", { kind: "releases" }, { kind: "today", tab: "releases" }],
   ["#security", { kind: "security" }, { kind: "today", tab: "security" }],
 ])("opens the old link %s on its Today tab at the same target", (hash, place, tab) => {
   expect(parseRoute(hash)).toEqual(tab);
@@ -137,8 +125,8 @@ it.each<[string, Route, Route]>([
 it.each<[string, Route]>([
   ["environment/7-days", { kind: "today", tab: "stack", range: "7-days" }],
   ["engineering-system", { kind: "today", tab: "template" }],
-  ["releases/shared-components", { kind: "today", tab: "releases", section: "shared-components" }],
-  ["release/2026-10", { kind: "today", tab: "releases", month: "2026-10" }],
+  ["releases/shared-components", { kind: "today", tab: "releases" }],
+  ["release/2026-10", { kind: "today", tab: "releases" }],
   ["security", { kind: "today", tab: "security" }],
 ])(
   "returns from an old Evidence link from %s to its tab, with what was open there",

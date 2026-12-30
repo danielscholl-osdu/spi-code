@@ -14,7 +14,6 @@ import { failedCount, settled } from "../../components/sweep/words.js";
 import { openReadiness } from "../../settings/readiness.js";
 import { type createWatchStore, watchStore } from "../../store/watch.js";
 import { STACK } from "../environment/opening.js";
-import type { ReleasesSection } from "../releases/anchors.js";
 import { TEMPLATE_REPOSITORY } from "../template/rline.js";
 import { Calm, CalmContext, calmLine } from "./calm.js";
 import { TodayFrame } from "./Frame.js";
@@ -111,8 +110,6 @@ export default function Today({
   tab,
   station,
   range,
-  section,
-  month,
 }: {
   store?: ReturnType<typeof createWatchStore>;
   onOpenSettings?: () => void;
@@ -121,10 +118,6 @@ export default function Today({
   station?: TodayFilter | undefined;
   /** Stack's Environment range. */
   range?: string | undefined;
-  /** The Releases section to scroll to. */
-  section?: ReleasesSection | undefined;
-  /** The release month Releases opens whole. */
-  month?: string | undefined;
 }) {
   const ids = useId();
   const snapshot = useStore(store, (state) => state.snapshot);
@@ -135,8 +128,7 @@ export default function Today({
   const [leaving, settle] = useHandOver(Boolean(snapshot), progress);
   const read = todayRead(snapshot?.body ?? null, progress, sweepRequested, true);
   const calm = calmLine(snapshot?.body, read);
-  const place =
-    tab && PLACE_TABS.has(tab) ? ({ tab, store, range, section, month } as PlaceTabProps) : null;
+  const place = tab && PLACE_TABS.has(tab) ? ({ tab, store, range } as PlaceTabProps) : null;
   const frame = (children: ReactNode) => (
     <TodayFrame
       read={read}

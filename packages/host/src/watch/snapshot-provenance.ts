@@ -43,11 +43,11 @@ export function snapshotProvenance(
     ...places.map((row, i) => ({ path: `/briefing/places/${i}`, areas: row.areas })),
     ...stationProvenance(stations),
     ...releaseProvenance(releases.lines, input.releaseRecords, now),
-    {
-      path: "/releases/forming",
-      areas: ["fleet", "github"],
+    ...(["forming", "next"] as const).map((part) => ({
+      path: `/releases/${part}`,
+      areas: part === "next" ? ["fleet", "github", "details"] : ["fleet", "github"],
       envelope: readEnvelope("releases", input.releaseRecords, RELEASES_EVERY_MS, now),
-    },
+    })),
     ...releasesTodayProvenance(releases.today, input.releaseRecords, now, {
       stack: platform.stack?.source,
       template: platform.template?.source,

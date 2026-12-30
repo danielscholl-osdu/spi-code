@@ -19,11 +19,6 @@ import {
 } from "react";
 import { useStore } from "zustand";
 import { watchStore } from "../store/watch.js";
-import {
-  FORMING_RELEASES_ANCHOR,
-  type ReleasesSection,
-  SHARED_COMPONENTS_ANCHOR,
-} from "../views/releases/anchors.js";
 
 /**
  * The places, in the order the sidebar lists them. Upstream is the only one left standing; the
@@ -41,11 +36,10 @@ export type PlaceRoute =
   | { kind: "upstream"; stage?: UpstreamStageId }
   | EnvironmentRoute
   | { kind: "engineering-system" }
-  | { kind: "releases"; section?: ReleasesSection }
+  | { kind: "releases" }
   | { kind: "security" }
   | { kind: "rollout" }
-  | ServiceRoute
-  | { kind: "release"; month: string };
+  | ServiceRoute;
 
 /** The Environment place, on 7 days or one local day (`2026-11-12`) of it; the last 24 hours when absent. */
 export type EnvironmentRoute = { kind: "environment"; range?: string };
@@ -78,15 +72,13 @@ export const isDoorFilter = (filter: TodayFilter | undefined): filter is DoorFil
 
 /**
  * Today, on one of its tabs: Overview or Forks with an optional station filter, Stack on an
- * Environment range, Releases at a section or with one release month open.
+ * Environment range.
  */
 export type TodayRoute = {
   kind: "today";
   tab?: TodayTab;
   station?: TodayFilter;
   range?: string;
-  section?: ReleasesSection;
-  month?: string;
 };
 
 /** The Today tab that is home to one of the program's own repositories. */
@@ -146,7 +138,8 @@ export type Registry = {
 
 const SERVICE_ID = /^[a-z0-9][a-z0-9-]*$/;
 const TAB = /^[a-z][a-z-]*$/;
-const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
+/** What a releases hash could name while the tab had release months and two sections. */
+const RELEASES_PART = /^(\d{4}-(0[1-9]|1[0-2])|forming-releases|shared-components)$/;
 const PLAIN = new Set<string>([
   "upstream",
   "environment",
@@ -166,13 +159,7 @@ export function canonicalRoute(route: Route): Route {
     case "engineering-system":
       return { kind: "today", tab: "template" };
     case "releases":
-      return {
-        kind: "today",
-        tab: "releases",
-        ...(route.section ? { section: route.section } : {}),
-      };
-    case "release":
-      return { kind: "today", tab: "releases", month: route.month };
+      return { kind: "today", tab: "releases" };
     case "security":
       return { kind: "today", tab: "security" };
     default:
@@ -238,16 +225,9 @@ function parseService(parts: readonly string[]): Route | undefined {
   return { kind: "service", id, ...(tab ? { tab } : {}), ...(row ? { row } : {}) };
 }
 
-/** A Releases tab's part: a section anchor or a release month. */
-function releasesPart(part: string): Pick<TodayRoute, "section" | "month"> | undefined {
-  if (part === FORMING_RELEASES_ANCHOR || part === SHARED_COMPONENTS_ANCHOR)
-    return { section: part };
-  return MONTH.test(part) ? { month: part } : undefined;
-}
-
 /**
  * `today[/<tab>[/<part>]]`: a station filters Overview or highlights a Forks column, Stack takes an
- * Environment range, and Releases a section or a release month.
+ * Environment range, and Releases drops the part an old link names.
  */
 function parseToday(parts: readonly string[]): Route | undefined {
   const [tab, part, ...rest] = parts;
@@ -265,24 +245,21 @@ function parseToday(parts: readonly string[]): Route | undefined {
   const route = { kind: "today", tab: tab as TodayTab } as const;
   if (part === undefined) return route;
   if (tab === "stack") return ENVIRONMENT_RANGE.test(part) ? { ...route, range: part } : undefined;
-  const opens = tab === "releases" ? releasesPart(part) : undefined;
-  return opens && { ...route, ...opens };
+  return tab === "releases" && RELEASES_PART.test(part) ? route : undefined;
 }
 
 function todayHash(route: TodayRoute): string {
   const part =
     route.tab === "stack"
       ? route.range
-      : route.tab === "releases"
-        ? (route.month ?? route.section)
-        : route.tab === undefined || route.tab === "forks"
-          ? route.station
-          : undefined;
+      : route.tab === undefined || route.tab === "forks"
+        ? route.station
+        : undefined;
   const tab = route.tab ?? (part ? "yours" : undefined);
   return `#${["today", ...(tab ? [tab] : []), ...(part ? [part] : [])].join("/")}`;
 }
 
-/** Reads a location hash (`#service/legal`, `release/2026-10`); undefined when it names no route. */
+/** Reads a location hash (`#service/legal`); undefined when it names no route. */
 export function parseRoute(hash: string): Route | undefined {
   const path = hash.replace(/^#\/?/, "");
   if (path === "evidence" || path.startsWith("evidence?"))
@@ -294,11 +271,8 @@ export function parseRoute(hash: string): Route | undefined {
   if (head === "today") return parseToday(slash < 0 ? [] : path.slice(slash + 1).split("/"));
   const rest = slash < 0 ? undefined : decode(path.slice(slash + 1));
   if (Object.hasOwn(ALIASES, head)) return rest === undefined ? ALIASES[head] : undefined;
-  if (
-    head === "releases" &&
-    (rest === FORMING_RELEASES_ANCHOR || rest === SHARED_COMPONENTS_ANCHOR)
-  )
-    return canonicalRoute({ kind: "releases", section: rest });
+  if ((head === "releases" || head === "release") && rest !== undefined)
+    return RELEASES_PART.test(rest) ? canonicalRoute({ kind: "releases" }) : undefined;
   if (head === "thread")
     return rest !== undefined && THREAD_ID.test(rest) ? { kind: "thread", id: rest } : undefined;
   if (head === "environment" && rest !== undefined)
@@ -309,16 +283,9 @@ export function parseRoute(hash: string): Route | undefined {
     const stage = UpstreamStageIdSchema.safeParse(rest);
     return { kind: "upstream", ...(stage.success ? { stage: stage.data } : {}) };
   }
-  if (PLAIN.has(head))
-    return rest === undefined ? canonicalRoute({ kind: head } as Route) : undefined;
-  switch (head) {
-    case "release":
-      return rest !== undefined && MONTH.test(rest)
-        ? canonicalRoute({ kind: "release", month: rest })
-        : undefined;
-    default:
-      return undefined;
-  }
+  return PLAIN.has(head) && rest === undefined
+    ? canonicalRoute({ kind: head } as Route)
+    : undefined;
 }
 
 /** A route's hash; a place that moved into Today writes its tab's. */
@@ -371,8 +338,6 @@ export function routeLabel(route: Route): string {
       return "Rollout";
     case "service":
       return route.id;
-    case "release":
-      return `Release ${route.month}`;
     case "evidence":
       return "Evidence";
     case "thread":
@@ -605,17 +570,14 @@ export function showWholeSweep(route: EvidenceRoute) {
   navigate(evidenceRoute(route.from, null, route.open ?? route.selection, route.about));
 }
 
-/** A section, month or range Back from Evidence returned to with nothing open, to take focus once drawn. */
+/** A range Back from Evidence returned to with nothing open, to take focus once drawn. */
 let returnTarget: string | null = null;
 
 /** Back to the page Evidence came from, with what was open there. */
 export function leaveEvidence(route: EvidenceRoute) {
   const from = canonicalRoute(route.from ?? { kind: "today" });
   const open = route.open ?? (route.selection?.kind === "gap" ? undefined : route.selection);
-  returnTarget =
-    !open && from.kind === "today" && (from.section || from.month || from.range)
-      ? routeHash(from)
-      : null;
+  returnTarget = !open && from.kind === "today" && from.range ? routeHash(from) : null;
   navigate(from);
   if (open) setOpenSelection(open, route.about);
 }

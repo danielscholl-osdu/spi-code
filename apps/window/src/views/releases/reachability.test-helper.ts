@@ -1,80 +1,57 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { PrRef, ViewSnapshot } from "@spi-code/contracts";
-import type { Home, Reach } from "../../app/reachability.test-helper.js";
-import { sectionSources } from "../../components/evidence/SectionEvidence.js";
-import { FORMING_RELEASES_ANCHOR, SHARED_COMPONENTS_ANCHOR } from "./anchors.js";
+import type { ViewSnapshot } from "@spi-code/contracts";
+import type { Home, Reach, Selector } from "../../app/reachability.test-helper.js";
 
-export function releaseSectionCases(snapshot: ViewSnapshot, home: Home): Reach[] {
+/** Every field of the next release on the tab itself; the cut's versions open with its panel, and the fold with Show PRs. */
+export function nextReleaseCases(snapshot: ViewSnapshot, home: Home): Reach[] {
+  const { next } = snapshot.releases;
+  if (!next) return [];
   const cases: Reach[] = [];
-  const add = (pointer: string, value: unknown, selector: string, attribute?: string) =>
+  const add = (path: string, value: string | undefined, selector: Selector, attribute?: string) => {
+    if (value === undefined) return;
     cases.push({
-      pointer,
-      value: String(value),
+      pointer: `/releases/next/${path}`,
+      value,
       home,
-      selector,
+      selector: typeof selector === "string" ? `.releases ${selector}` : selector,
       ...(attribute ? { attribute } : {}),
     });
-  const prCases = (pointer: string, pr: PrRef, row: string) => {
-    add(`${pointer}/number`, `#${pr.number}`, `${row} .kit-pr`);
-    if (pr.url) add(`${pointer}/url`, pr.url, `${row} .release-pr`, "data-pr-url");
-    if (pr.inspect) add(`${pointer}/inspect`, pr.inspect, `${row} .release-pr`, "data-pr-inspect");
   };
-  const { forming, today } = snapshot.releases;
-  if (forming) {
-    const section = `#${FORMING_RELEASES_ANCHOR}`;
-    const unread = sectionSources(snapshot, ["/releases/forming"]).some(({ envelope }) =>
-      ["unread", "failed"].includes(envelope.state),
-    );
-    add("/releases/forming/state", forming.state, section, "data-state");
-    if (!unread || forming.state === "not-read")
-      add("/releases/forming/text", forming.text, `${section} .release-forming-text`);
-    forming.prs.forEach((release, index) => {
-      const pointer = `/releases/forming/prs/${index}`;
-      const row = `[data-pointer="${pointer}"]`;
-      add(`${pointer}/kind`, release.kind, row, "data-kind");
-      add(`${pointer}/state`, release.state, row, "data-state");
-      if (release.kind === "service")
-        add(`${pointer}/service`, release.service, `${row} .kit-chip--service`);
-      prCases(`${pointer}/pr`, release.pr, row);
-      if (!unread && release.state === "read")
-        release.entries.forEach((entry, at) => {
-          const entryPointer = `${pointer}/entries/${at}`;
-          const entryRow = `[data-pointer="${entryPointer}"]`;
-          add(`${entryPointer}/kind`, entry.kind, `${entryRow} .kit-chip`);
-          add(`${entryPointer}/title`, entry.title, `${entryRow} .forming-entry-title`);
-        });
+  const { last } = next;
+  add("last/title", last.title, ".next-last h2");
+  add("last/detail", last.detail, ".next-last .next-muted");
+  add("last/notes", last.notes, `.next-last a[href="${last.notes}"]`, "href");
+  add("last/bill", last.bill, `.next-last a[href="${last.bill}"]`, "href");
+  add("last/since", last.since, ".next-since");
+  add("count", next.count, ".next-head .next-muted");
+  next.unread.forEach((text, i) => {
+    add(`unread/${i}`, text, (root) => root.querySelectorAll(".releases .next-unread")[i]);
+  });
+  add("empty", next.empty, ".next-empty");
+  next.groups.forEach((group, g) => {
+    const section = `[data-group="${group.id}"]`;
+    add(`groups/${g}/id`, group.id, section, "data-group");
+    add(`groups/${g}/title`, group.title, section, "aria-label");
+    add(`groups/${g}/sentence`, group.sentence, `${section} .next-fold-said`);
+    add(`groups/${g}/waits`, group.waits, `${section} .next-fold-waits`);
+    if (group.sentence !== undefined) return;
+    group.rows.forEach((row, r) => {
+      const path = `groups/${g}/rows/${r}`;
+      const at = `[data-pointer="/releases/next/${path}"]`;
+      add(`${path}/name`, row.name, `${at} .next-name`);
+      add(`${path}/note`, row.note, `${at} .next-note`);
+      row.changes.forEach(({ text }, c) => {
+        const nth = c + 1 + (row.note ? 1 : 0);
+        add(`${path}/changes/${c}/text`, text, `${at} td:nth-child(2) > div:nth-child(${nth})`);
+      });
+      add(`${path}/next`, row.next, `${at} .next-version`);
+      add(`${path}/pr/url`, row.pr.url, `${at} .kit-link`, "href");
+      add(`${path}/gate/text`, row.gate?.text, `${at} .next-gate`);
+      add(`${path}/gate/tone`, row.gate?.tone, `${at} .next-gate`, "data-tone");
+      add(`${path}/several`, row.several, `${at} .next-gate:last-child`);
     });
-  }
-  if (today) {
-    const section = `#${SHARED_COMPONENTS_ANCHOR}`;
-    const { platform } = today;
-    if (platform.stack)
-      add("/releases/today/platform/stack", platform.stack, `${section} .release-stack`);
-    if (platform.template) {
-      const pointer = "/releases/today/platform/template";
-      add(
-        `${pointer}/released`,
-        platform.template.released,
-        `${section} .release-template-released`,
-      );
-      if (platform.template.proposed)
-        add(
-          `${pointer}/proposed`,
-          platform.template.proposed,
-          `${section} .release-template-proposed`,
-        );
-      if (platform.template.pr)
-        prCases(`${pointer}/pr`, platform.template.pr, `${section} .release-template`);
-    }
-    today.versions.forEach((version, index) => {
-      const pointer = `/releases/today/versions/${index}`;
-      const row = `${section} [data-pointer="${pointer}"]`;
-      add(`${pointer}/service`, version.service, `${row} .kit-chip--service`);
-      if (version.coreLibAzure)
-        add(`${pointer}/coreLibAzure`, version.coreLibAzure, `${row} .release-library-version`);
-    });
-  }
+  });
   return cases;
 }

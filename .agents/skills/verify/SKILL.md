@@ -33,7 +33,7 @@ Run the first line again after every edit. The harness refuses a window older th
 
 - **Places:** `today`, `today/forks`, `today/template`, `today/stack`, `today/releases`, `today/security`, `upstream`, `evidence`, `service/<name>`, `service/<name>/<tab>`. A place the window does not know fails the run.
 - **Fixtures:** `busy` (the default), `calm` and `bad` are projected again from your code. `1106` is a committed sweep: a change in core or the host does not show in it.
-- **Details:** what a row or a release month reads when it opens is recorded for `1106` only, in `fixtures/watch/inspect-1106.json`. Elsewhere the run prints "Not recorded" and the window draws its not-found state: list that under "Not verified".
+- **Details:** what a row reads when it opens is recorded for `1106` only, in `fixtures/watch/inspect-1106.json`. Elsewhere the run prints "Not recorded" and the window draws its not-found state: list that under "Not verified".
 - **`--fixture live`** draws the last sweep the installed app saved on this Mac, read-only. Those captures hold private alerts: never commit, attach or upload one.
 
 Each line it prints is the page and tab on screen, then the capture's path. Open every capture and look at it: a clean run means only that nothing logged an error, crashed or scrolled sideways.

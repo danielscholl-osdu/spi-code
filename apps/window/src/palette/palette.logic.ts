@@ -100,7 +100,7 @@ const TAB_KEYWORDS: Readonly<Record<keyof typeof TODAY_TAB_LABELS, readonly stri
   forks: [],
   template: ["osdu-spi", "Engineering system"],
   stack: ["Environment", "osdu-spi-stack"],
-  releases: ["Release months"],
+  releases: ["Next release", "Cut a release", "Milestone"],
   security: ["Alerts"],
 };
 

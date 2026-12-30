@@ -760,7 +760,7 @@ it("shows the 6 Nov complete shape as not read on Template with its release PR c
     body.security.read = true;
     body.security.unread = [];
   }
-  delete body.releases.forming;
+  if (body.releases.next) body.releases.next.groups = [];
   delete body.releases.today;
   await render(body);
   expect(chips("template")).toEqual(["warn 1+ to do", "warn "]);

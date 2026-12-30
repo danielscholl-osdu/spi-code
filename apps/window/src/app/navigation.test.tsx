@@ -49,7 +49,6 @@ const ALL_KINDS: readonly RouteKind[] = [
   "releases",
   "security",
   "service",
-  "release",
   "thread",
 ];
 const every = Object.fromEntries(ALL_KINDS.map((kind) => [kind, view])) as Registry["views"];
@@ -330,12 +329,12 @@ describe("landing", () => {
     await launch();
     await go({ kind: "today", tab: "stack", range: "7-days" });
     expect(localStorage.getItem(LAST_PLACE_KEY)).toBe("#today/stack");
-    await go({ kind: "release", month: "2026-10" });
-    expect(localStorage.getItem(LAST_PLACE_KEY)).toBe("#today/releases/2026-10");
+    await go({ kind: "releases" });
+    expect(localStorage.getItem(LAST_PLACE_KEY)).toBe("#today/releases");
     for (const [saved, tab] of [
       ["#security", "#today/security"],
       ["#environment", "#today/stack"],
-      ["#release/2026-10", "#today/releases/2026-10"],
+      ["#release/2026-10", "#today/releases"],
     ]) {
       await restart();
       await launch(saved);

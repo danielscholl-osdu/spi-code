@@ -13,7 +13,12 @@ import {
   resolvePointer,
   ValueSourceSchema,
 } from "./evidence.js";
-import { FormingSchema, ReleaseLineSchema, ReleasesTodaySchema } from "./panes.js";
+import {
+  FormingSchema,
+  NextReleaseSchema,
+  ReleaseLineSchema,
+  ReleasesTodaySchema,
+} from "./panes.js";
 import { CampaignSchema, ReadingSchema, SeenStateSchema } from "./reading.js";
 import { SecurityPaneSchema } from "./security.js";
 import { ServiceHomeSchema } from "./service-home.js";
@@ -28,6 +33,7 @@ export const ReleasesPaneSchema = z.strictObject({
   reading: z.boolean(),
   today: ReleasesTodaySchema.optional(),
   forming: FormingSchema.optional(),
+  next: NextReleaseSchema.optional(),
 });
 /** How far back a workflow's bounded run history reaches; cut when the bound left older runs unread. */
 export const RunHistorySchema = z.strictObject({

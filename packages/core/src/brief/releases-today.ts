@@ -4,6 +4,7 @@
 import { TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
 import type { Facts } from "../facts.js";
+import { titleVersion } from "../model/changelog.js";
 import { compareVersions } from "../model/releases.js";
 import { releaseQueue } from "../readings/releases.js";
 
@@ -50,7 +51,7 @@ export interface ReleasesTodayInput {
 const RELEASED_VERSION = /^v?\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
 
 function proposed(pr: Pr | undefined, released: string | undefined) {
-  const version = pr && /\brelease\s+(?:\S+\s+)?v?(\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)\s*$/i.exec(pr.title)?.[1];
+  const version = pr && titleVersion(pr.title);
   return pr && version && released && RELEASED_VERSION.test(released) && compareVersions(version, released) > 0
     ? { proposed: version, pr: { number: pr.number, url: pr.url } }
     : {};

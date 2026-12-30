@@ -162,9 +162,11 @@ function stackGaps(snapshot: GapSnapshot, besideFlow: boolean): TodayTabGap[] {
   return [...gaps, ...programRepositoryGap(snapshot, "stack", "osdu-spi-stack")];
 }
 
-function releasesGaps(snapshot: GapSnapshot): TodayTabGap[] {
-  const { releases } = snapshot;
-  return releases?.forming?.state === "not-read" || releases?.today?.unread
+/** A pull request list Today's flow already names marks the tab, and is not counted twice. */
+function releasesGaps(snapshot: GapSnapshot, all: boolean): TodayTabGap[] {
+  const { next, today } = snapshot.releases ?? {};
+  const pulls = !all && next?.unread.length;
+  return today?.unread || pulls || next?.groups.some(({ id }) => id === "unread")
     ? [{ tab: "releases", id: "tab:releases", text: "Releases not read" }]
     : [];
 }
@@ -183,7 +185,7 @@ export function tabGaps(snapshot: GapSnapshot, tab?: CountedTab): TodayTabGap[] 
   const all = [
     ...templateGaps(snapshot),
     ...stackGaps(snapshot, tab === undefined),
-    ...releasesGaps(snapshot),
+    ...releasesGaps(snapshot, tab === undefined),
     ...securityGaps(snapshot),
   ];
   return tab ? all.filter((gap) => gap.tab === tab) : all;

@@ -11,7 +11,7 @@ import { borrowDetail, borrowInRange } from "../views/environment/borrows.js";
 import { environmentOpening, runName } from "../views/environment/opening.js";
 import { daysOf, rangeOf, WEEK, within } from "../views/environment/range.js";
 import { eventSpan, eventText, eventWhen, stateWord } from "../views/environment/timeline.js";
-import { releaseSectionCases } from "../views/releases/reachability.test-helper.js";
+import { nextReleaseCases } from "../views/releases/reachability.test-helper.js";
 import {
   TEMPLATE_TAB_EXEMPTIONS,
   templateTabCases,
@@ -88,12 +88,6 @@ const at = (pointer: string) => `[data-pointer="${pointer}"]`;
 const quote = (value: string) => JSON.stringify(value);
 const nextSync = (value: string) => value.replace(/^Next sync /, "");
 const subText = (value: string) => timedText(plainTitle(value), { hint: false });
-const NOTES_STATE: Readonly<Record<string, string>> = {
-  Approved: "approved",
-  Draft: "draft",
-  "No notes yet": "none",
-  "Notes file invalid": "invalid",
-};
 const ownText = (element: Element) =>
   [...element.childNodes]
     .filter((node) => node.nodeType === 3)
@@ -121,13 +115,11 @@ export const STARTS = {
   releases: start("Releases", { kind: "releases" }),
   security: start("Security", { kind: "security" }),
   service: (id: string) => start(`Service ${id}`, { kind: "service", id }),
-  release: (month: string) => start(`Release ${month}`, { kind: "release", month }),
 } as const;
 
 const PLACE_STARTS: Record<string, (id?: string) => Start> = {
   environment: () => STARTS.environment,
   engineering: () => STARTS.engineering,
-  releases: () => STARTS.releases,
   security: () => STARTS.security,
 };
 const SELECTABLE_PLACES = new Set(["environment", "engineering"]);
@@ -171,7 +163,7 @@ function overlaps(hold: Event, e: Event) {
 
 /** Every Briefing and Releases field the window draws, each at its home surface. */
 export function reachCases(snapshot: ViewSnapshot): Reach[] {
-  const { briefing, releases } = snapshot;
+  const { briefing } = snapshot;
   const cases: Reach[] = placeFreshCases(snapshot);
   const add = (
     pointer: string,
@@ -748,47 +740,7 @@ export function reachCases(snapshot: ViewSnapshot): Reach[] {
     repositoryCases(repo, `/briefing/repositories/rows/${index}`, add);
   });
 
-  const releasesPlace = home("Releases", STARTS.releases);
-  const ofName = (element: Element) => (element.textContent ?? "").replace(/^SPI /, "");
-  releases.lines.forEach((line, index) => {
-    const pointer = `/releases/lines/${index}`;
-    const row = `tr${at(pointer)}`;
-    const month = home(`Release ${line.month}`, STARTS.release(line.month));
-    const page = `div${at(pointer)}`;
-    add(`${pointer}/name`, line.name, releasesPlace, `${row} button.release-name`, {
-      read: ofName,
-    });
-    add(`${pointer}/notes`, line.notes, releasesPlace, `${row} .notes-chip`, {
-      attribute: "data-notes",
-    });
-    add(`${pointer}/headline`, line.headline, releasesPlace, `${row} td:nth-child(3)`);
-    add(`${pointer}/stateText`, line.stateText, releasesPlace, `${row} td:nth-child(4)`);
-    const place = ".release-page > :is(section.place, .place-in-tab)";
-    const notesTile = `${place} .place-tile:nth-child(1)`;
-    add(`${pointer}/name`, line.name, month, ".release-month-head h2", { read: ofName });
-    add(`${pointer}/headline`, line.headline, month, `${place} .place-headline`);
-    add(`${pointer}/notes`, line.notes, month, `${notesTile} .place-tile-value`, {
-      read: (element) => NOTES_STATE[element.textContent ?? ""] ?? "",
-    });
-    add(`${pointer}/stateText`, line.stateText, month, `${notesTile} .place-tile-counts`);
-    line.stats.forEach((stat, at) => {
-      const fact = `${page} .pane-fact:nth-child(${at + 1})`;
-      add(`${pointer}/stats/${at}/short`, stat.short, month, `${fact} .pane-fact-short`);
-      add(`${pointer}/stats/${at}/figure`, stat.figure, month, `${fact} strong`);
-      add(`${pointer}/stats/${at}/label`, stat.label, month, `${fact} > div`);
-      add(`${pointer}/stats/${at}/anchor`, stat.anchor, month, fact, { attribute: "data-anchor" });
-    });
-    line.keyChanges.forEach((change, at) => {
-      add(
-        `${pointer}/keyChanges/${at}`,
-        change,
-        month,
-        `${page} section[aria-label="Key changes"] li:nth-child(${at + 1})`,
-      );
-    });
-  });
-
-  cases.push(...releaseSectionCases(snapshot, releasesPlace));
+  cases.push(...nextReleaseCases(snapshot, home("Releases", STARTS.releases)));
 
   // A queue item the service page's reading drew, with no other home, is exempted leaf by leaf.
   const serviceOf = new Map(
@@ -1927,15 +1879,6 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     when: (_value, { snapshot }) =>
       !["seen", "history-short"].includes(snapshot.briefing.today?.history.basis ?? ""),
   },
-  "today-ready-release": {
-    patterns: [
-      "/releases/today/ready/#/name",
-      "/releases/today/ready/#/number",
-      "/releases/today/ready/#/url",
-    ],
-    reason:
-      "spicode-djg.10: Can wait's ready to merge count names the ready release PR, from the same queue",
-  },
   "today-horizon": {
     patterns: [
       ...["nextSyncCount", "heldCount", "heldPrCount", "currentForkCount"].map(
@@ -1997,17 +1940,6 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     ],
     reason:
       "spicode-djg.10: Today no longer draws place cards (X8); the sidebar and each place's head carry their status, and a new item keeps its chip at its place",
-  },
-  "today-releases": {
-    patterns: [
-      "/releases/today/versions/#/text",
-      "/releases/today/versions/#/state",
-      "/releases/today/platform/text",
-      "/releases/today/readyLine",
-      "/releases/today/unread/areas/#",
-    ],
-    reason:
-      "spicode-djg.10: Today no longer draws Releases (X7); Releases draws each version and the platform from their own fields, and Can wait counts the release PRs",
   },
   "today-member-home": {
     patterns: ["/briefing/lines/#/members/#/home"],
@@ -2074,7 +2006,6 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       "/briefing/repositories/rows/#/sections/#/lines/#/id",
       "/briefing/repositories/rows/#/sections/#/lines/#/url",
       "/briefing/repositories/rows/#/sections/#/lines/#/onToday/id",
-      "/releases/lines/#/id",
     ],
     reason: "Transport: ids, inspect ids and links the window keys rows and opens Detail with",
   },
@@ -2101,7 +2032,6 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
       "/briefing/repositories/rows/#/cells/vulnerabilities/tone",
       "/briefing/repositories/rows/#/cells/codeScanning/tone",
       "/briefing/repositories/rows/#/sections/#/lines/#/tone",
-      "/releases/lines/#/open",
     ],
     reason: "Styling and grouping metadata, drawn as tone, order or a data attribute",
   },
@@ -2119,6 +2049,51 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   "empty-failing-run": {
     patterns: ["/briefing/ambient/failing/items", "/briefing/ambient/failing/text"],
     reason: "A run with no lines draws nothing, never an empty heading (today-design 'Calm first')",
+  },
+  "releases-tools": {
+    patterns: [
+      ...["id", "month", "name", "open", "stateText", "notes", "headline"].map(
+        (leaf) => `lines/#/${leaf}`,
+      ),
+      ...["figure", "short", "label", "anchor"].map((leaf) => `lines/#/stats/#/${leaf}`),
+      ...["service", "text", "state"].map((leaf) => `today/versions/#/${leaf}`),
+      ...["stack", "text", "template/released", "template/proposed"].map(
+        (leaf) => `today/platform/${leaf}`,
+      ),
+      ...["number", "url"].map((leaf) => `today/platform/template/pr/${leaf}`),
+      "today/readyLine",
+      ...["number", "url", "name"].map((leaf) => `today/ready/#/${leaf}`),
+      "today/unread/areas/#",
+      "forming/state",
+      "forming/text",
+      ...["kind", "service", "state", "pr/number", "pr/url"].map((leaf) => `forming/prs/#/${leaf}`),
+    ].map((leaf) => `/releases/${leaf}`),
+    reason:
+      "spicode-avjn: Releases draws the next release instead; these answer Copilot's release tools",
+  },
+  "releases-cut": {
+    patterns: [
+      ...["repo", "name", "now", "next", "gate/text", "gate/tone"].map(
+        (leaf) => `release/#/${leaf}`,
+      ),
+      ...["repo", "name", "now", "next"].map((leaf) => `milestone/rows/#/${leaf}`),
+      "milestone/title",
+      "milestone/note",
+    ].map((leaf) => `/releases/next/${leaf}`),
+    reason: "The Cut a release panel opens in a portal; releases.test.tsx reads both its lists",
+  },
+  "releases-rows": {
+    patterns: ["repo", "service", "openedAt", "pr/number"].map(
+      (leaf) => `/releases/next/groups/#/rows/#/${leaf}`,
+    ),
+    reason: "A row's key, its link and its age, which releases.test.tsx reads",
+  },
+  "releases-flags": {
+    patterns: ["major", "changes/#/breaking"].map(
+      (leaf) => `/releases/next/groups/#/rows/#/${leaf}`,
+    ),
+    reason: "Drawn as the Major and Breaking chips, which releases.test.tsx reads",
+    pending: true,
   },
   "releases-reading": {
     patterns: ["/releases/reading"],
@@ -2365,10 +2340,6 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
   "briefing-voice": {
     patterns: ["/briefing/headline", "/briefing/summary", "/briefing/doctor/state"],
     reason: "spicode-t1k.219: the briefing headline, summary and doctor have no home yet",
-  },
-  "route-key": {
-    patterns: ["/releases/lines/#/month"],
-    reason: "The key the window routes a release month's place by (#release/<month>)",
   },
 };
 

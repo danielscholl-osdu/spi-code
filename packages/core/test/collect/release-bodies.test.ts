@@ -10,8 +10,9 @@ import {
   ReleaseReader,
   releaseBodyKey,
   releaseStateSchema,
+  unreadBodies,
 } from "../../src/collect/releases.js";
-import { fleetOf, RELEASES_EVERY_MS, TEMPLATE_REPO } from "../../src/config.js";
+import { fleetOf, RELEASES_EVERY_MS, STACK_REPO, TEMPLATE_REPO } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/index.js";
 import { Gh } from "../../src/forge.js";
@@ -518,4 +519,47 @@ test("a bodies field that is not an object loads as no bodies, and the rest of t
       bodies: {},
     });
   }
+});
+
+test("between whole reads only a release PR at a head not yet read is read, the stack's too", async () => {
+  const h = harness();
+  h.pull(STORAGE, 75, { state: "open", sha: sha("a"), body: CHANGELOG });
+  h.pull(SEARCH, 76, { state: "open", sha: sha("s"), body: CHANGELOG });
+  h.pull(STACK_REPO, 563, { state: "open", sha: sha("c"), body: CHANGELOG });
+  const open = (storage: string): OpenPrs => ({
+    [STORAGE]: { prs: [pr(75, storage)] },
+    [SEARCH]: { prs: [pr(76, sha("s"))] },
+    [STACK_REPO]: { prs: [pr(563, sha("c"))] },
+  });
+  await h.reader.read({ force: true, openPrs: open(sha("a")) });
+  expect(h.calls).toHaveLength(3);
+  const before = h.reader.data;
+  expect(unreadBodies(h.ctx, open(sha("a")), before.bodies)).toEqual([]);
+
+  h.calls.length = 0;
+  h.advance(60_000);
+  h.pull(STORAGE, 75, { state: "open", sha: sha("b"), body: "" });
+  expect(unreadBodies(h.ctx, open(sha("b")), before.bodies).map(({ pr }) => pr.headSha)).toEqual([
+    sha("b"),
+  ]);
+  await h.reader.readNewBodies(open(sha("b")));
+  expect(h.calls).toEqual([`repos/${STORAGE}/pulls/75`]);
+  expect(h.reader.data).toMatchObject({ at: before.at, records: before.records });
+  expect(h.reader.data.bodies[releaseBodyKey(STORAGE, 75, sha("b"))]).toMatchObject({ body: "" });
+  expect(h.stored().bodies).toEqual(h.reader.data.bodies);
+  expect(unreadBodies(h.ctx, open(sha("b")), h.reader.data.bodies)).toEqual([]);
+});
+
+test("between whole reads a failed body is tried again, and one past the cap waits its turn", async () => {
+  const h = harness();
+  const prs = [9, 8, 7].map((n) => pr(n, sha(String(n))));
+  const open: OpenPrs = { [STORAGE]: { prs } };
+  h.pull(STORAGE, 9, new Error("HTTP 502: Bad Gateway"));
+  h.pull(STORAGE, 8, { state: "open", sha: sha("8"), body: CHANGELOG });
+  await h.reader.read({ force: true, openPrs: open });
+  h.pull(STORAGE, 9, { state: "open", sha: sha("9"), body: CHANGELOG });
+  h.calls.length = 0;
+  await h.reader.readNewBodies(open);
+  expect(h.calls).toEqual([`repos/${STORAGE}/pulls/9`]);
+  expect(unreadBodies(h.ctx, open, h.reader.data.bodies)).toEqual([]);
 });

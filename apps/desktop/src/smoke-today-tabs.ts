@@ -14,7 +14,7 @@ export const TODAY_TAB_READY = {
   forks: ".today .forks-scroll",
   template: ".today .place-in-tab[data-place-name=Template] .place-reading",
   stack: ".today .environment .place-in-tab[data-place-name=Environment]",
-  releases: ".today .place-in-tab[data-place-name=Releases] .place-reading",
+  releases: ".today .releases .next-table",
   security: ".today .security-pane .security-headline",
 } as const;
 

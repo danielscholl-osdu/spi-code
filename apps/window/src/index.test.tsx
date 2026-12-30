@@ -124,9 +124,6 @@ it.each([false, true])(
           ...(["forks", "template", "stack", "releases", "security"] as const).map(
             (tab): Route => ({ kind: "today", tab }),
           ),
-          ...snapshot.releases.lines.map(
-            ({ month }): Route => ({ kind: "today", tab: "releases", month }),
-          ),
         ],
         upstream: [{ kind: "upstream" }],
         environment: [],
@@ -135,7 +132,6 @@ it.each([false, true])(
         security: [],
         rollout: [{ kind: "rollout" }],
         service: snapshot.stations.map(({ service }) => ({ kind: "service", id: service })),
-        release: [],
         evidence: [{ kind: "evidence" }],
         thread: [],
       };

@@ -15,7 +15,6 @@ it("gives each place its line and where its source falls in the first sweep", ()
       { kind: "releases" },
       { kind: "security" },
       { kind: "service", id: "partition" },
-      { kind: "release", month: "2026-11" },
     ].map((route) => placeLine(route as Parameters<typeof placeLine>[0], progress)),
   ).toEqual([
     "Upstream opens after the first sweep.",
@@ -24,7 +23,6 @@ it("gives each place its line and where its source falls in the first sweep", ()
     "Releases opens after the first sweep. It is read 12th of 12.",
     "Security opens after the first sweep. It is read 11th of 12.",
     "partition opens after the first sweep. It is read 2nd of 12.",
-    "Release 2026-11 opens after the first sweep. It is read 12th of 12.",
   ]);
 });
 
