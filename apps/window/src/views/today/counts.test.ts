@@ -130,6 +130,20 @@ it.each(["template", "stack", "releases", "security"] as const)(
   },
 );
 
+it.each(["first", "shared"] as const)(
+  "uses the not-read state on Releases for an unread changelog under %s",
+  (id) => {
+    const snapshot = complete();
+    const next = snapshot.releases.next;
+    const rows = SOURCE.releases.next?.groups[0]?.rows.slice(0, 1);
+    if (!next || !rows?.[0]) throw new Error("6 Nov has a release PR");
+    next.groups = [{ id, title: "Any", rows: [{ ...rows[0], unread: true }] }];
+    expect(tabCounts(snapshot, "releases").unknown).toBe(true);
+    next.groups = [{ id, title: "Any", rows: rows.map(({ unread: _unread, ...row }) => row) }];
+    expect(tabCounts(snapshot, "releases").unknown).toBe(false);
+  },
+);
+
 it("uses the not-read state on Stack for a deployment Today's flow already names", () => {
   const snapshot = complete();
   const fleet = snapshot.briefing.today?.fleet;

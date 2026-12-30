@@ -318,6 +318,8 @@ export const NextReleaseRowSchema = z.strictObject({
   changes: z.array(z.strictObject({ text: z.string(), breaking: z.literal(true).optional() })),
   /** Said instead of changes, or before them for a first release. */
   note: z.string().optional(),
+  /** Its changelog or its repository's releases were not read. */
+  unread: z.literal(true).optional(),
   next: IdentifierSchema.optional(),
   major: z.literal(true).optional(),
   pr: PrRefSchema,

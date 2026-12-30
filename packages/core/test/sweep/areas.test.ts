@@ -348,6 +348,52 @@ test("the releases read keeps the body of each open release PR the github area l
   });
 });
 
+test("a release PR's body waits between releases reads while the budget is below the floor", async () => {
+  const h = harness();
+  const head = "c".repeat(40);
+  let reads = 0;
+  let remaining = 4000;
+  h.setRoute((cmd, args) => {
+    if (cmd !== "gh") return undefined;
+    if (args.some((a) => a.includes("/pulls/41"))) {
+      reads += 1;
+      return { stdout: "", stderr: "gh: HTTP 502", exit: 1 };
+    }
+    if (!args.some((a) => a.startsWith("query=") && a.includes("r_fork0:"))) return undefined;
+    const release = {
+      number: 41,
+      title: "chore(main): release 1.1.0",
+      url: "https://github.com/owner/partition/pull/41",
+      createdAt: START,
+      updatedAt: START,
+      isDraft: false,
+      baseRefName: "main",
+      headRefName: "release-please--branches--main",
+      headRefOid: head,
+    };
+    const r_fork0 = {
+      nameWithOwner: "owner/partition",
+      url: "https://github.com/owner/partition",
+      pullRequests: { totalCount: 1, nodes: [release] },
+    };
+    const spicodeBudget = { cost: 2, remaining, resetAt: "2099-01-01T00:00:00Z" };
+    return { stdout: JSON.stringify({ data: { r_fork0, spicodeBudget } }), stderr: "", exit: 0 };
+  });
+  const sweeper = createSweeper(h.options);
+  await sweeper.sweep();
+  const first = reads;
+  expect(first).toBeGreaterThan(0);
+  h.advance(300_000);
+  await sweeper.sweep();
+  expect(reads).toBeGreaterThan(first);
+  const funded = reads;
+  remaining = 50;
+  h.setBudget(50, "2099-01-01T00:00:00Z");
+  h.advance(300_000);
+  await sweeper.sweep();
+  expect(reads).toBe(funded);
+});
+
 test("a release GitHub shows after the last releases read is read in the same sweep, once", async () => {
   const h = harness();
   const RELEASED = "2026-10-14T00:03:00.000Z";

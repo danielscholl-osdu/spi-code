@@ -166,7 +166,9 @@ function stackGaps(snapshot: GapSnapshot, besideFlow: boolean): TodayTabGap[] {
 function releasesGaps(snapshot: GapSnapshot, all: boolean): TodayTabGap[] {
   const { next, today } = snapshot.releases ?? {};
   const pulls = !all && next?.unread.length;
-  return today?.unread || pulls || next?.groups.some(({ id }) => id === "unread")
+  return today?.unread ||
+    pulls ||
+    next?.groups.some(({ rows }) => rows.some(({ unread }) => unread))
     ? [{ tab: "releases", id: "tab:releases", text: "Releases not read" }]
     : [];
 }

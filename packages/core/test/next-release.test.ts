@@ -318,7 +318,20 @@ describe("the next release", () => {
     own.open("legal", body);
     const next = own.read();
     expect(groupsOf(next)).toEqual({ unread: ["Legal"] });
-    expect(rowOf(next, "Legal").note).toBe("Changelog not read");
+    expect(rowOf(next, "Legal")).toMatchObject({ note: "Changelog not read", unread: true });
+  });
+
+  it("flags an unread changelog on a first release and on a shared repository too", () => {
+    const own = world();
+    delete own.fact("legal").release;
+    own.open("legal");
+    own.open("osdu-spi");
+    const next = own.read();
+    expect(groupsOf(next)).toEqual({ first: ["Legal"], shared: ["osdu-spi"] });
+    expect(next.groups.flatMap(({ rows }) => rows.map(({ unread }) => unread))).toEqual([
+      true,
+      true,
+    ]);
   });
 
   it("reads a body only at the head its PR is open at", () => {
@@ -413,6 +426,43 @@ describe("the next release", () => {
   });
 });
 
+describe("a repository whose pull requests are kept from an earlier read", () => {
+  const kept = (id: string, body: string) => {
+    const own = world();
+    own.open(id, body);
+    withWholeLists(own.facts, READ);
+    const github = own.facts.github.data;
+    const lists = github?.lists?.[repoOf(id)];
+    const read = lists?.pullRequests.read ?? github?.programReads?.[repoOf(id)]?.pullRequests;
+    if (!read) throw new Error(`No ${id} read`);
+    Object.assign(read, { failure: "offline", retainedFrom: "2026-12-29T20:00:00Z" });
+    return own;
+  };
+
+  it("is never upkeep", () => {
+    const next = kept("entitlements", recorded.entitlements).readAsIs();
+    expect(groupsOf(next)).toEqual({ unread: ["Entitlements"] });
+    expect(rowOf(next, "Entitlements")).toMatchObject({ note: "From an earlier read" });
+    expect(rowOf(next, "Entitlements").unread).toBeUndefined();
+  });
+
+  it("is never a first release", () => {
+    const own = kept("legal", recorded.legal);
+    delete own.fact("legal").release;
+    expect(groupsOf(own.readAsIs())).toEqual({ unread: ["Legal"] });
+    expect(rowOf(own.readAsIs(), "Legal")).toMatchObject({
+      note: "From an earlier read",
+      changes: [],
+    });
+  });
+
+  it("keeps the code changes it was read with, and claims no upkeep for the stack", () => {
+    expect(groupsOf(kept("legal", recorded.legal).readAsIs())).toEqual({ code: ["Legal"] });
+    const stack = kept("stack", changelog("🧪 Tests", "Cover it")).readAsIs();
+    expect(rowOf(stack, "SPI Stack").note).toBe("From an earlier read");
+  });
+});
+
 describe("a milestone", () => {
   it("takes every repository to one major above the highest released", () => {
     const own = world();
@@ -440,6 +490,16 @@ describe("a milestone", () => {
     own.fact("osdu-spi").release = released("fleet-2026.12.01", "2026-12-01T19:00:00Z");
     const { milestone } = own.read();
     expect(milestone.title).toBe("Milestone 3.0.0");
+    expect(milestone.rows.find(({ name }) => name === "osdu-spi")?.now).toBe("2.0.0");
+  });
+
+  it("takes osdu-spi's version from GitHub's list when the releases were not read", () => {
+    const own = world();
+    const fleet = released("fleet-2026.12.01", "2026-12-01T19:00:00Z");
+    own.fact("osdu-spi").release = fleet;
+    own.fact("osdu-spi").releases = [fleet, released("v2.0.0", "2026-12-01T18:00:00Z")];
+    delete own.releases.releases[TEMPLATE_REPO];
+    const { milestone } = own.read();
     expect(milestone.rows.find(({ name }) => name === "osdu-spi")?.now).toBe("2.0.0");
   });
 });

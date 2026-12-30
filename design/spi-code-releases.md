@@ -19,7 +19,7 @@ How many release PRs are open: "19 release PRs open, 17 services and 2 shared". 
 | List | Holds | A row says |
 |---|---|---|
 | Code changes | Every release PR with a line that is not upkeep | Each such line once |
-| Changes not read | A release PR whose changelog was not read | "Changelog not read" |
+| Changes not read | A release PR whose changelog was not read, and one that would be a first release or upkeep but is kept from an earlier read | "Changelog not read" or "From an earlier read" |
 | First releases | A repository that has never released. This wins over the other lists | "First release", and any breaking change |
 | Upkeep only | Release PRs with nothing but upkeep, folded behind Show PRs | One sentence for them all, naming the kinds present: "Syncs, notices, tests and CI only." |
 | Shared by every service | osdu-spi and SPI Stack | Each line that is not upkeep, with its scope: "build: …". With upkeep only, the kinds |

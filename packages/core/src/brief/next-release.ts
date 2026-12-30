@@ -57,7 +57,7 @@ function fleetRepos({ fleet, stackRepo }: CoreContext): Repo[] {
 function releasedOf(repo: string, { facts, releases }: NextReleaseInput): Released {
   const fact = facts.github.data?.repos[repo];
   const ledger = releases.releases[repo];
-  const [newest] = [...(fact?.release ? [fact.release] : []), ...(ledger ?? [])]
+  const [newest] = [...(fact?.release ? [fact.release] : []), ...(fact?.releases ?? []), ...(ledger ?? [])]
     .flatMap(({ tag, at }) => {
       const version = VERSION.exec(tag)?.[1];
       return version ? [{ version, at }] : [];
@@ -143,6 +143,8 @@ function changesOf(lines: readonly ChangelogLine[], scoped: boolean): NextReleas
   return [...changes.values()];
 }
 
+const KEPT = "From an earlier read";
+
 /** Release-please leaves the changelog out of a body it cannot fit. */
 const readChangelog = (body: ReleaseBody | undefined) =>
   body?.state === "read" && !/too large to preview/i.test(body.body) ? changelogLines(body.body) : undefined;
@@ -150,7 +152,7 @@ const readChangelog = (body: ReleaseBody | undefined) =>
 function drawnRow(
   { repo, name, service }: Repo,
   release: ReleasePr,
-  prs: number,
+  { prs, kept }: { prs: number; kept: boolean },
   now: Released,
   bodies: NextReleaseInput["releases"]["bodies"],
 ): Drawn {
@@ -178,11 +180,19 @@ function drawnRow(
   };
   const unread = lines ? undefined : "Changelog not read";
   const calm = lines?.length === 0 ? "No changes listed" : upkeepSentence(kinds);
+  const missed = { unread: true as const };
   if (!service) {
-    const note = unread ?? (code.length === 0 ? calm : undefined);
-    return { group: "shared", row: { ...row, ...(note ? { note } : {}) }, kinds };
+    const note = unread ?? (code.length > 0 ? undefined : kept ? KEPT : calm);
+    return { group: "shared", row: { ...row, ...(note ? { note } : {}), ...(unread ? missed : {}) }, kinds };
   }
-  if (!now.read) return { group: "unread", row: { ...row, changes: [], note: "Releases not read" }, kinds };
+  if (!now.read) return { group: "unread", row: { ...row, changes: [], note: "Releases not read", ...missed }, kinds };
+  // A list kept from an earlier read may have gained a change since, and the repository a release.
+  if (kept && (!now.version || (lines && code.length === 0)))
+    return {
+      group: "unread",
+      row: { ...row, changes: row.changes.filter(({ breaking }) => breaking), note: KEPT, ...(unread ? missed : {}) },
+      kinds,
+    };
   if (!now.version)
     return {
       group: "first",
@@ -190,10 +200,11 @@ function drawnRow(
         ...row,
         changes: row.changes.filter(({ breaking }) => breaking),
         note: unread ? "First release, changelog not read" : "First release",
+        ...(unread ? missed : {}),
       },
       kinds,
     };
-  if (unread) return { group: "unread", row: { ...row, note: unread }, kinds };
+  if (unread) return { group: "unread", row: { ...row, note: unread, ...missed }, kinds };
   return { group: code.length > 0 ? "code" : "upkeep", row, kinds };
 }
 
@@ -234,7 +245,10 @@ export function nextRelease(input: NextReleaseInput): NextRelease {
   const lists = repos.map((repo) => ({ ...repo, read: openListRead(repo.repo, "pulls", facts, now).kind }));
   const drawn = repos.flatMap((repo) => {
     const prs = open.filter((release) => release.repo === repo.repo);
-    return prs.map((pr) => drawnRow(repo, pr, prs.length, ofRepo(repo.repo), releases.bodies));
+    const read = lists.find((list) => list.repo === repo.repo)?.read;
+    const kept = read !== "complete" && read !== "capped";
+    return prs.map((pr) =>
+      drawnRow(repo, pr, { prs: prs.length, kept }, ofRepo(repo.repo), releases.bodies));
   });
   const shared = drawn.filter(({ row }) => !row.service).length;
   const services = drawn.length - shared;

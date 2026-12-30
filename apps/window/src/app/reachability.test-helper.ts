@@ -2088,6 +2088,10 @@ export const EXEMPTIONS: Readonly<Record<string, Exemption>> = {
     ),
     reason: "A row's key, its link and its age, which releases.test.tsx reads",
   },
+  "releases-unread": {
+    patterns: ["/releases/next/groups/#/rows/#/unread"],
+    reason: "Marks the tab's not-read triangle, which counts.test.ts reads; the row's note says it",
+  },
   "releases-flags": {
     patterns: ["major", "changes/#/breaking"].map(
       (leaf) => `/releases/next/groups/#/rows/#/${leaf}`,

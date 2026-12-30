@@ -207,6 +207,13 @@ describe("the next release", () => {
     expect(fold()).toBeNull();
   });
 
+  it("says how long ago each PR opened", async () => {
+    const container = await render(withNext(full()));
+    const ages = [...container.querySelectorAll("tbody td:last-child")].map((cell) => words(cell));
+    expect(ages).toHaveLength(3);
+    for (const age of ages) expect(age).toMatch(/^\d+d ago$/);
+  });
+
   it("draws one visible column header, on the first table", async () => {
     const container = await render(withNext(full()));
     const heads = [...container.querySelectorAll("thead")];

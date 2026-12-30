@@ -548,6 +548,13 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
         load: async () => cache.releases,
         save: async (state) => { cache.releases = state; },
       }, ctx);
+      const planned = (area: string, estimate: number) => {
+        const { remaining, resetAt } = account.snapshot();
+        return pacer.plan({
+          ...(remaining === null ? {} : { remaining }), ...(resetAt === null ? {} : { resetAt }),
+          history: cache.history, areas: [{ area, core: false, estimate }], now: clock.now().getTime(),
+        })[0];
+      };
       const throttled = releasesDue && throttledReason();
       if (throttled) {
         defer(cache, "releases", throttled.reason);
@@ -558,12 +565,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       }
       else if (releasesDue) {
         const snapshot = account.snapshot();
-        const decision = pacer.plan({
-          ...(snapshot.remaining === null ? {} : { remaining: snapshot.remaining }),
-          ...(snapshot.resetAt === null ? {} : { resetAt: snapshot.resetAt }),
-          history: cache.history, areas: [{ area: "releases", core: false, estimate: 5 }],
-          now: clock.now().getTime(),
-        })[0];
+        const decision = planned("releases", 5);
         if (decision?.kind === "run") {
           const reader = releaseReader();
           progress?.({
@@ -605,7 +607,8 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
         }
       } else {
         const open = facts.github.data?.repos;
-        if (open && !throttledReason() && unreadBodies(ctx, open, cache.releases.bodies).length > 0)
+        const bodies = open ? unreadBodies(ctx, open, cache.releases.bodies).length : 0;
+        if (open && bodies > 0 && !throttledReason() && planned("release bodies", bodies)?.kind === "run")
           await releaseReader().readNewBodies(open);
         progress?.({
           kind: "source", source: "releases", state: "skipped",
