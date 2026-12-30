@@ -1,0 +1,32 @@
+/* Copyright 2026, Daniel Scholl
+ * SPDX-License-Identifier: MIT */
+
+.job-line { display: flex; align-items: center; gap: 9px; box-sizing: border-box; width: calc(100% + 16px); min-height: 28px; margin-left: -8px; padding: 3px 8px; border-radius: 7px; color: var(--text-muted); font-size: var(--text-md); }
+.job-line:hover { background: var(--hover); }
+.job-mark { display: inline-flex; flex: none; justify-content: center; width: 14px; }
+.job-mark[data-state="succeeded"] { color: var(--success-text); }
+.job-mark[data-state="failed"], .job-mark[data-state="cancelled"] { color: var(--error-text); }
+.job-command { min-width: 0; overflow: hidden; color: var(--text); font-family: var(--font-mono); font-size: var(--text-sm); text-overflow: ellipsis; white-space: nowrap; }
+.job-state { flex: none; margin-left: auto; font-size: var(--text-sm); }
+.job-row[data-state="failed"] .job-state, .job-row[data-state="cancelled"] .job-state { color: var(--error-text); }
+.job-time { flex: none; font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
+.job-open { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--text-muted); font-size: var(--text-sm); }
+.job-line > .thread-slot + .job-command { margin-right: auto; }
+.job-log > section + section { margin-top: 10px; }
+.job-log-label { margin: 0; color: var(--placeholder); font-size: var(--text-xs); }
+.job-log-quiet { margin: 4px 0 0; color: var(--text-muted); font-size: var(--text-sm); }
+.job-log .thread-quiet { margin-top: 4px; color: var(--text-muted); font-size: var(--text-sm); }
+
+.plan-dock { margin: 0; padding: 7px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); font-size: var(--text-md); }
+.plan-head { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--text-muted); font-size: var(--text-sm); }
+.plan-head > b { color: var(--text-strong); font-weight: 600; }
+.plan-head > .thread-turns { margin-left: auto; }
+.plan-steps { display: flex; flex-direction: column; gap: 3px; margin: 6px 0 0; padding: 0; list-style: none; }
+.plan-step { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.plan-step > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.plan-step[data-state="done"] > span:last-child { color: var(--text-muted); }
+.plan-mark { display: inline-flex; flex: none; justify-content: center; width: 14px; padding-top: 2px; color: var(--placeholder); }
+.plan-step[data-state="doing"] .plan-mark { color: var(--work); }
+.plan-step[data-state="done"] .plan-mark { color: var(--agent-text); }
+.plan-step[data-state="stopped"] .plan-mark { color: var(--error-text); }
+.plan-ring { box-sizing: border-box; width: 11px; height: 11px; margin-top: 1px; border: 1.5px solid currentColor; border-radius: 50%; }

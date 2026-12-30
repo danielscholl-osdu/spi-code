@@ -13,6 +13,7 @@ import { Icon } from "../components/icons/Icon.js";
 import { clockTime, Time, until } from "../time.js";
 import { cardDetail } from "./CardRows.js";
 import { elapsed } from "./entries.js";
+import { JobRow } from "./JobRow.js";
 import { Markdown } from "./Markdown.js";
 import { CopyButton, RequestPill, Spinner } from "./parts.js";
 import { type AnswerRow, type TimelineRow, type TurnRow, timelineRows, turnWords } from "./rows.js";
@@ -421,13 +422,14 @@ const ESTIMATES: Record<TimelineRow["kind"], number> = {
   note: 40,
   answer: 160,
   call: 32,
+  job: 32,
   agent: 36,
   notice: 64,
   receipt: 56,
   host: 27,
   sandbox: 40,
 };
-const WORK: ReadonlySet<TimelineRow["kind"]> = new Set(["call", "note", "agent", "host"]);
+const WORK: ReadonlySet<TimelineRow["kind"]> = new Set(["call", "job", "note", "agent", "host"]);
 const estimate = (row: TimelineRow) => ESTIMATES[row.kind];
 const itemKey = (row: TimelineRow) => row.id;
 /** Steps of one stretch sit close; so do SPI Code's own lines. */
@@ -483,6 +485,8 @@ export function Timeline({
         );
       case "call":
         return <StepRow row={row} open={toggled.has(row.id)} toggle={toggle} actions={actions} />;
+      case "job":
+        return <JobRow row={row} open={toggled.has(row.id)} toggle={toggle} />;
       case "agent":
         return <AgentRow row={row} actions={actions} />;
       case "notice":

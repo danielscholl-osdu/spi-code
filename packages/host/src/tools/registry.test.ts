@@ -92,6 +92,7 @@ describe("appendix A session boundary", () => {
       "k8s_get",
       "az_show",
       "job_status",
+      "update_plan",
       "spi",
       "open_upstream_mr",
       "dispatch_env_reset",

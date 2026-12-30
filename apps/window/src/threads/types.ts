@@ -5,6 +5,7 @@ import type {
   Card,
   FusionTier,
   FusionTiers,
+  JobSummary,
   StepPlace,
   StepWords,
   ThreadAgent,
@@ -53,6 +54,18 @@ export interface ToolCall {
   args?: string;
   /** The call's result or error output, already redacted by the host. */
   result?: string;
+}
+
+/** An spi job Copilot started; the host's job list says how it runs. */
+export interface JobEntry {
+  kind: "job";
+  id: string;
+  turnId: string;
+  threadId: string;
+  jobId: string;
+  argv: readonly string[];
+  /** How it ended, when the call's own result said so. */
+  ended?: Extract<JobSummary, { state: "ended" }>;
 }
 
 /** Where a turn starts, how long it ran and how it ended. */
@@ -132,6 +145,7 @@ export type TimelineEntry =
   | UserMessage
   | AssistantMessage
   | ToolCall
+  | JobEntry
   | TurnMark
   | Notice
   | Receipt

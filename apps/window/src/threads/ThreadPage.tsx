@@ -33,6 +33,7 @@ import { canBranch, draftLanding, threadLanding } from "./lands-in.js";
 import { useModelPrefs } from "./model-prefs.js";
 import { catalogModels, displayedChoice, FUSION_START } from "./models.js";
 import { openPlace } from "./open-place.js";
+import { PlanDock } from "./PlanDock.js";
 import { openScopePicker } from "./picker.js";
 import { requestLinks, resolveRequest } from "./request-links.js";
 import { ALL_SERVICES, canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
@@ -495,6 +496,7 @@ function Conversation({ id }: { id: string }) {
           docked={docked && cardOpen}
           dock={
             <>
+              <PlanDock events={events} />
               <Approvals
                 cards={cards}
                 edits={approvals}

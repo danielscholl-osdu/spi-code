@@ -46,6 +46,7 @@ import { runLogOffers } from "../tools/run-log.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
 import { CONTINUE_ON_BRANCH, type StartBranch, startBranchOffers } from "../tools/start-branch.js";
+import { updatePlanOffers } from "../tools/update-plan.js";
 import { type AskingTurnWorkspace, CopilotThreadAdapter } from "./adapter.js";
 import { type FileDiff, readChanges, readFileDiff, type ThreadChanges } from "./changes.js";
 import { pathRuleForWorktree, withPathOwners } from "./changes-owner.js";
@@ -229,6 +230,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     const turnTools = spiToolProvider(tools, (thread) => [
       ...jobOffers,
       openRequestOffer((turn, details) => publish(turn.threadId, { turn, ...details })),
+      ...updatePlanOffers,
       ...startBranchOffers(scopes.lookup(thread.scope), thread, startBranch),
       ...rolloutStatusOffers({ page: rolloutPage, redact: spiRedactor.value }),
       ...runLogOffers(scopes.lookup(thread.scope), () => scopes.list(), {

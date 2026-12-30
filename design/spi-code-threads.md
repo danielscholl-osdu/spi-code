@@ -106,6 +106,7 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 | A program operation | The host | A typed tool that raises a card the operator decides |
 | Run the SPI CLI | The host, through `spi` | Asks when the operator turned Supervised on |
 | Read a job | The host, through `job_status` | Scoped to this thread |
+| Keep a plan | Copilot, through `update_plan` | Read tier; nothing leaves the thread |
 | Run a shell | Nobody | Shell requests are refused in every mode |
 
 - Copilot's built-in file tools are offered only after the host proves the sandbox. Until then a thread offers SPI tools only and says why.
@@ -122,6 +123,8 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 - When a job that returned an id ends, SPI Code starts a turn with its id, outcome and result. Results that arrive during a turn are kept for the next turn and go in together. An operator message already queued can take them in its turn. A result arriving while an approval or question waits leaves it pending. Quick commands already returned their results in the call.
 - Stop on the thread holds job notices until the operator next sends a message. These notices survive a restart. The job's own Stop ends the local process tree. Quitting cancels running jobs, and a restart cancels any jobs still recorded as running. Copilot is told on the next turn that their effects are unknown.
 - A running job keeps the thread open and makes Delete and Discard unavailable. On Quit, SPI Code names the running jobs and lets the operator keep the app open.
+- A call that started a job draws as the job's row in place of its step: "spi" and its arguments, its state, its time, Stop while it runs and Log. The state is what the host last listed, read again every two seconds while the job runs; a row the host has not listed, or a window that lost the host, claims no state and offers no Stop.
+- Stop is sent once and the row reads Stopping until a list read after the host answered. Log opens the job's full log in place, Output and then Errors, a page at a time with More.
 
 ## The sandbox
 
@@ -191,6 +194,8 @@ When a changed file's owner does not match where the thread lands, a strip above
 - Each approval, decline, push and discard leaves a receipt line with who acted, what it did and when. An approved write whose result is not confirmed says so. Retry never repeats a write.
 
 ### Above the composer
+
+Copilot's plan comes first when it has set one with `update_plan`: up to ten short steps, each to do, doing, done or stopped, under "Plan · n of m done", which folds. Each call replaces the whole list, the journal keeps it, and an empty list clears it. A done step is Copilot's word, not a proven outcome.
 
 One thing at a time asks for a decision: an approval or card, then the owner warning, then the changes bar.
 

@@ -1774,6 +1774,7 @@ it("offers a Program thread no shell or file tools, even confined, and refuses t
     "spi",
     "job_status",
     "open_request",
+    "update_plan",
     "rollout_status",
     "read_run_log",
   ]);

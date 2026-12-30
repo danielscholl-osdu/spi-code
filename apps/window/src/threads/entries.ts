@@ -15,6 +15,7 @@ import {
   threadRequestName,
 } from "@spi-code/contracts";
 import { cardStateWords, threadCards } from "./cards.js";
+import { startedJob } from "./jobs.js";
 import { effortWords, FUSION_NAME, modelName } from "./models.js";
 import { scopeLabel } from "./scopes.js";
 import type {
@@ -490,6 +491,23 @@ export function threadEntries(
         const words = blocked
           ? blockedWords(call.name, started.kind, started.arguments)
           : stepWords(call.name, started.kind, started.arguments, event.result);
+        const job =
+          call.name === "spi" && event.outcome === "completed"
+            ? startedJob(started.arguments, event.result)
+            : undefined;
+        if (job) {
+          const index = at.get(call.id);
+          if (index !== undefined)
+            entries[index] = {
+              kind: "job",
+              id: call.id,
+              turnId: call.turnId,
+              threadId: event.threadId,
+              ...job,
+            };
+          calls.delete(call.id);
+          break;
+        }
         const said = blocked ? BLOCKED : stepSaid(call.name, event.outcome, event.result);
         if (
           event.outcome === "completed" &&

@@ -1,0 +1,187 @@
+// Copyright 2026, Daniel Scholl
+// SPDX-License-Identifier: MIT
+
+import {
+  type JobStream,
+  type JobSummary,
+  type Message,
+  PROTOCOL_VERSION,
+  parseMessage,
+} from "@spi-code/contracts";
+import { createStore } from "zustand/vanilla";
+import { hostMessages } from "../app/host-messages.js";
+
+type Request = Extract<Message, { kind: "request" }>;
+
+export const POLL_MS = 2000;
+
+export interface JobLog {
+  text: string;
+  nextOffset: number;
+  eof: boolean;
+  reading: boolean;
+  /** Why the last page was not read. */
+  reason?: string;
+}
+
+type JobsState = {
+  /** Each thread's jobs as the host last listed them; absent until read, or once the host went away. */
+  lists: Readonly<Record<string, readonly JobSummary[]>>;
+  /** Jobs the operator stopped that the host has not yet listed as ended. */
+  stopping: Readonly<Record<string, true>>;
+  logs: Readonly<Record<string, JobLog>>;
+  read(threadId: string): void;
+  stop(threadId: string, jobId: string): void;
+  readLog(threadId: string, jobId: string, stream: JobStream): void;
+  receive(reply: Message): void;
+};
+
+export const jobKey = (threadId: string, jobId: string) => `${threadId}\0${jobId}`;
+export const logKey = (threadId: string, jobId: string, stream: JobStream) =>
+  `${jobKey(threadId, jobId)}\0${stream}`;
+
+export function createJobsStore(
+  post: (message: Message) => void = postToHost,
+  timers: Pick<typeof globalThis, "setTimeout" | "clearTimeout"> = globalThis,
+) {
+  const waiting = new Map<string, (reply: Message) => void>();
+  const reading = new Set<string>();
+  /** Threads to read once the read in flight returns, because what it reads may be older. */
+  const again = new Set<string>();
+  const polls = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Stops the host answered; the reply re-reads, so the next list to land was sent after it. */
+  const answered = new Set<string>();
+  const request = (
+    type: Request["type"],
+    payload: Request["payload"],
+    then: (reply: Message) => void,
+  ) => {
+    const id = crypto.randomUUID();
+    const parsed = parseMessage({ version: PROTOCOL_VERSION, id, kind: "request", type, payload });
+    if (!parsed.ok) throw new Error(`Window generated an invalid ${type}`);
+    waiting.set(id, then);
+    try {
+      post(parsed.message);
+    } catch {
+      waiting.delete(id);
+      then(unavailable(id));
+    }
+  };
+  return createStore<JobsState>()((set, get) => {
+    const read = (threadId: string) => {
+      const poll = polls.get(threadId);
+      if (poll !== undefined) timers.clearTimeout(poll);
+      polls.delete(threadId);
+      if (reading.has(threadId)) {
+        again.add(threadId);
+        return;
+      }
+      reading.add(threadId);
+      request("thread.jobs", { threadId }, (reply) => {
+        reading.delete(threadId);
+        if (again.delete(threadId)) return read(threadId);
+        if (reply.type !== "thread.jobs.result") return;
+        const { jobs } = reply.payload;
+        const stands = (key: string) => {
+          if (!key.startsWith(`${threadId}\0`)) return true;
+          if (answered.delete(key)) return false;
+          const job = jobs.find(({ jobId }) => jobKey(threadId, jobId) === key);
+          return job?.state === "running";
+        };
+        set(({ lists, stopping }) => ({
+          lists: { ...lists, [threadId]: jobs },
+          stopping: Object.fromEntries(
+            Object.keys(stopping)
+              .filter(stands)
+              .map((key) => [key, true as const]),
+          ),
+        }));
+        if (jobs.some(({ state }) => state === "running"))
+          polls.set(
+            threadId,
+            timers.setTimeout(() => read(threadId), POLL_MS),
+          );
+      });
+    };
+    const lose = (restarted: boolean) => {
+      const known = Object.keys(get().lists);
+      waiting.clear();
+      reading.clear();
+      again.clear();
+      answered.clear();
+      for (const poll of polls.values()) timers.clearTimeout(poll);
+      polls.clear();
+      set({ lists: {}, stopping: {}, logs: {} });
+      if (restarted) for (const threadId of known) read(threadId);
+    };
+    return {
+      lists: {},
+      stopping: {},
+      logs: {},
+      read,
+      stop(threadId, jobId) {
+        const key = jobKey(threadId, jobId);
+        if (get().stopping[key]) return;
+        set(({ stopping }) => ({ stopping: { ...stopping, [key]: true } }));
+        request("thread.job.stop", { threadId, jobId }, () => {
+          answered.add(key);
+          read(threadId);
+        });
+      },
+      readLog(threadId, jobId, stream) {
+        const key = logKey(threadId, jobId, stream);
+        const known = get().logs[key];
+        if (known?.reading) return;
+        const offset = known?.nextOffset ?? 0;
+        const page = { text: "", nextOffset: 0, eof: false, ...known, reading: true };
+        delete page.reason;
+        set(({ logs }) => ({ logs: { ...logs, [key]: page } }));
+        request("thread.job.log", { threadId, jobId, stream, offset }, (reply) => {
+          const current = get().logs[key];
+          if (!current) return;
+          const next: JobLog =
+            reply.type === "thread.job.log.result"
+              ? {
+                  text: current.text + reply.payload.text,
+                  nextOffset: reply.payload.nextOffset,
+                  eof: reply.payload.eof,
+                  reading: false,
+                }
+              : {
+                  ...current,
+                  reading: false,
+                  reason:
+                    reply.type === "error"
+                      ? reply.payload.message
+                      : "The host did not read the log.",
+                };
+          set(({ logs }) => ({ logs: { ...logs, [key]: next } }));
+        });
+      },
+      receive(reply) {
+        if (reply.type === "host.hello") return lose(true);
+        if (reply.type === "error" && reply.payload.code === "host_unavailable") return lose(false);
+        if (reply.kind !== "response") return;
+        const then = waiting.get(reply.id);
+        if (!then) return;
+        waiting.delete(reply.id);
+        then(reply);
+      },
+    };
+  });
+}
+
+const unavailable = (id: string): Message => ({
+  version: PROTOCOL_VERSION,
+  id,
+  kind: "response",
+  type: "error",
+  payload: { code: "host_unavailable", message: "The host is not connected." },
+});
+
+function postToHost(message: Message) {
+  window.spi?.postMessage(message);
+}
+
+export const jobsStore = createJobsStore();
+hostMessages.subscribe((message) => jobsStore.getState().receive(message));

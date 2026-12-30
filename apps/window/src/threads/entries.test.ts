@@ -842,3 +842,64 @@ it.each([
     expect(rowsOf(events).filter((row) => row === "call")).toHaveLength(stays ? 1 : 0);
   },
 );
+
+it("draws an spi call that started a job as the job, and keeps a refused or unreadable one a step", () => {
+  const finished = (callId: string, outcome: "completed" | "failed", result: unknown) =>
+    event("u1", {
+      type: "tool.finished",
+      callId,
+      outcome,
+      result,
+      resultBytes: 1,
+      durationMs: 1,
+    });
+  const ended = {
+    threadId,
+    jobId: "j2",
+    argv: ["status"],
+    startedAt: 10,
+    elapsedMs: 5,
+    state: "ended",
+    endedAt: 15,
+    outcome: "failed",
+    exitCode: 2,
+    result: { kind: "text", stdout: "", stderr: "no stack", truncated: false },
+  };
+  const { entries } = threadEntries(
+    [
+      created,
+      sent("m1", { prompt: "Reconcile" }),
+      { ...turn("u1"), type: "turn.started", messageId: "m1" },
+      tool("s1", "spi", "tool", { argv: ["reconcile", "--all"] }),
+      finished("s1", "completed", JSON.stringify({ jobId: "j1", state: "running" })),
+      tool("s2", "spi", "tool", { argv: ["status"] }),
+      finished("s2", "completed", JSON.stringify(ended)),
+      tool("s3", "spi", "tool", { argv: ["rm"] }),
+      finished("s3", "failed", "spi: arguments refused"),
+      tool("s4", "spi", "tool", { argv: ["status"] }),
+      finished("s4", "completed", '{"jobId":"j4","sta'),
+      { ...turn("u1"), type: "turn.finished", outcome: "completed" },
+    ],
+    models,
+  );
+  const work = entries.filter(({ kind }) => kind === "job" || kind === "call");
+  expect(work).toEqual([
+    {
+      kind: "job",
+      id: "s1",
+      turnId: "u1",
+      threadId,
+      jobId: "j1",
+      argv: ["reconcile", "--all"],
+    },
+    expect.objectContaining({
+      kind: "job",
+      jobId: "j2",
+      ended: expect.objectContaining({ outcome: "failed", exitCode: 2, endedAt: 15 }),
+    }),
+    expect.objectContaining({ kind: "call", id: "s3", status: "failed" }),
+    expect.objectContaining({ kind: "call", id: "s4", status: "done" }),
+  ]);
+  expect(work[1]).not.toHaveProperty("ended.result");
+  expect(timelineRows(entries, new Set()).filter(({ kind }) => kind === "job")).toHaveLength(2);
+});

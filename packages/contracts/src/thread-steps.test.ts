@@ -7,6 +7,7 @@ import {
   sandboxBlocked,
   stepSaid,
   stepWords,
+  threadPlan,
   threadReads,
   turnSources,
 } from "./thread-steps.js";
@@ -374,4 +375,32 @@ it("lists what the thread read, newest first, without the host's own calls or it
     ["Read A.java", undefined],
     ["Read storage's service page", "2026-12-12T01:21:52.516Z"],
   ]);
+});
+
+it("keeps the plan its latest completed update_plan set, and shows none it cannot read", () => {
+  const plan = (steps: object[]) => JSON.stringify({ steps });
+  const first = [{ step: "Read the stack", state: "done" }];
+  const second = [
+    { step: "Read the stack", state: "done" },
+    { step: "Run spi reconcile", state: "doing" },
+  ];
+  const events = [
+    ...call(1, "update_plan", { steps: first }, plan(first)),
+    ...call(3, "update_plan", { steps: second }, plan(second), "u"),
+  ];
+  expect(threadPlan(events)).toEqual(second);
+  expect(threadPlan([...events, ...call(5, "update_plan", {}, "refused", "u", "failed")])).toEqual(
+    second,
+  );
+  expect(threadPlan([...events, ...call(5, "update_plan", {}, plan([]), "v")])).toEqual([]);
+  expect(threadPlan([...events, ...call(5, "update_plan", {}, '{"steps":[{"st', "v")])).toEqual([]);
+  expect(threadPlan(call(1, "spi_line", {}, plan(first)))).toEqual([]);
+});
+
+it("words an spi call by its command and a plan update as the plan", () => {
+  expect(stepWords("spi", "tool", { argv: ["status", "--json"] })).toEqual({
+    busy: "Running spi status --json",
+    done: "Ran spi status --json",
+  });
+  expect(stepWords("update_plan", "tool", { steps: [] }).done).toBe("Updated the plan");
 });

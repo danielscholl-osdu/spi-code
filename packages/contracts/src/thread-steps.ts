@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { z } from "zod";
 import type { ThreadWireEvent } from "./threads.js";
 
 /** The page a step read, which its box links to. */
@@ -25,6 +26,7 @@ export interface StepWords {
   place?: StepPlace;
 }
 
+const UPDATE_PLAN = "update_plan";
 const LINE = 72;
 const line = (text: string) => {
   const first = text.trim().split("\n")[0]?.trim() ?? "";
@@ -114,6 +116,16 @@ export function stepWords(
   const service = text(args, "service") ?? text(args, "fork");
   const file = fileName(text(args, "path") ?? text(args, "filePath"));
   switch (name) {
+    case "spi": {
+      const argv = own(args, "argv");
+      const words = Array.isArray(argv) ? argv.filter((word) => typeof word === "string") : [];
+      return both(
+        ["Running", "Ran"],
+        words.length ? line(`spi ${words.join(" ")}`) : "an spi command",
+      );
+    }
+    case UPDATE_PLAN:
+      return { busy: "Updating the plan", done: "Updated the plan" };
     case "spi_line":
       return service
         ? both(READ, `${service}'s service page`, { kind: "service", service })
@@ -448,3 +460,33 @@ export function threadReads(events: readonly ThreadWireEvent[]): SourceRead[] {
 
 /** Calls the host journals for its own record, which are no step of Copilot's. */
 export const hiddenStep = (name: string) => name === "workspace.reading";
+
+export const PLAN_STEP_STATES = ["todo", "doing", "done", "stopped"] as const;
+export const PLAN_STEPS = 10;
+export const PlanSchema = z.strictObject({
+  steps: z
+    .array(
+      z.strictObject({
+        step: z.string().trim().min(1).max(160),
+        state: z.enum(PLAN_STEP_STATES),
+      }),
+    )
+    .max(PLAN_STEPS),
+});
+export type ThreadPlan = z.infer<typeof PlanSchema>;
+export type PlanStep = ThreadPlan["steps"][number];
+
+/** Copilot's plan as its latest completed update_plan left it; none when that result cannot be read. */
+export function threadPlan(events: readonly ThreadWireEvent[]): readonly PlanStep[] {
+  const calls = new Set<string>();
+  let steps: readonly PlanStep[] = [];
+  for (const event of events) {
+    if (event.type === "tool.started" && event.name === UPDATE_PLAN)
+      calls.add(`${event.turnId}:${event.callId}`);
+    if (event.type !== "tool.finished" || event.outcome !== "completed") continue;
+    if (!calls.has(`${event.turnId}:${event.callId}`)) continue;
+    const plan = PlanSchema.safeParse(resultOf(event.result));
+    steps = plan.success ? plan.data.steps : [];
+  }
+  return steps;
+}
