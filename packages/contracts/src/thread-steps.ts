@@ -176,8 +176,10 @@ export function stepWords(
       return both(CHECK, `whether ${service ?? "a fork"} can take the template`, {
         kind: "template",
       });
-    case "start_branch":
-      return both(CREATE, "a branch from the fork's main", { kind: "changes" });
+    case "start_branch": {
+      const base = text(args, "base") ?? "main";
+      return both(["Starting", "Started"], `a branch from ${base}`, { kind: "changes" });
+    }
     case "open_request": {
       const outcome = text(resultOf(result), "outcome");
       const done =

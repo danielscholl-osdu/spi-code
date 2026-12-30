@@ -27,7 +27,7 @@ export function openRequestOffer(publish: OpenRequest): TurnToolOffer {
     name: OPEN_REQUEST,
     tier: "Change",
     description:
-      "Commit this thread's worktree and push its branch to Lands in. Open a regular GitHub pull request or a draft GitLab merge request, or update the request already open on the branch. An Asking thread has no branch to push.",
+      "Commit this thread's worktree and push its branch. Open a regular GitHub pull request, or a draft GitLab merge request when the branch started from upstream, into the base start_branch gave it, or update the request already open on the branch. A thread with no branch has nothing to push.",
   } as const;
   return {
     description,

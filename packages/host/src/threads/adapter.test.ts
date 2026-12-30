@@ -1878,7 +1878,7 @@ it("reserves an Asking thread for a gated landing and refuses a send during it",
       type: "error",
       payload: {
         code: "thread_send_failed",
-        message: expect.stringMatching(/busy.*Lands in/u),
+        message: expect.stringMatching(/busy with its branch/u),
         recorded: false,
       },
     });
@@ -4147,7 +4147,7 @@ describe("a thread that starts its branch from Asking", () => {
     await port.waitForSend(sessions[0], sent);
     sessions[0]?.begin("asking");
     const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
-    const result = await tool?.handler?.({ name: "Retry the port" }, {
+    const result = await tool?.handler?.({ base: "main", name: "Retry the port" }, {
       sessionId: "asking",
       toolCallId: "branch",
       toolName: "start_branch",
@@ -4184,7 +4184,7 @@ describe("a thread that starts its branch from Asking", () => {
     await port.waitForSend(sessions[1], sent);
     expect(order).toContain("resume asking");
     expect(open.mock.calls[1]?.[0]).toMatchObject({ worktreePath: landed().worktree });
-    expect(toolNames(open, 1)).not.toContain("start_branch");
+    expect(toolNames(open, 1)).toContain("start_branch");
     sessions[1]?.begin("worktree");
     say(sessions[1], "r2", "I am reading the file.");
     sessions[1]?.finish("worktree");
@@ -4261,7 +4261,7 @@ describe("a thread that starts its branch from Asking", () => {
   };
   type Reached = { port: Port; open: Open; session: RecordedSession };
   const routes: Record<string, () => Promise<Reached>> = {
-    "moved from Asking with the Lands in chip": async () => {
+    "given a branch by the host between turns": async () => {
       const { runtime, sessions, open } = recordedRuntime("asking", "worktree");
       const port = await ask(runtime);
       const [asking, branch] = [session(sessions, 0), session(sessions, 1)];
@@ -4281,7 +4281,7 @@ describe("a thread that starts its branch from Asking", () => {
       const [asking, branch] = [session(sessions, 0), session(sessions, 1)];
       const sent = await turn(port, asking, "Retry the port");
       const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
-      await tool?.handler?.({ name: "Retry the port" }, {
+      await tool?.handler?.({ base: "main", name: "Retry the port" }, {
         sessionId: "asking",
         toolCallId: "branch",
         toolName: "start_branch",
@@ -4507,7 +4507,7 @@ describe("a thread that starts its branch from Asking", () => {
     await port.waitForSend(sessions[0], sent);
     sessions[0]?.begin("asking");
     const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
-    const result = tool?.handler?.({}, {} as never);
+    const result = tool?.handler?.({ base: "main" }, {} as never);
     await port.response(port.dispatch("thread.stop", { threadId: port.threadId }));
     landing.release();
     await result;
@@ -4527,7 +4527,7 @@ describe("a thread that starts its branch from Asking", () => {
     sessions[0]?.begin("asking");
     const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
     const token = ["gh", "p_", "QZ".repeat(18)].join("");
-    await tool?.handler?.({ name: `Retry ${token}` }, {} as never);
+    await tool?.handler?.({ base: "main", name: `Retry ${token}` }, {} as never);
     expect(land.mock.calls[0]?.[4]).toMatchObject({ name: "Retry [redacted]" });
     sessions[0]?.finish("asking");
   });

@@ -717,7 +717,7 @@ describe("Changes and the changes bar", () => {
     );
   });
 
-  it("warns about a file the other side owns, and redoes it in a thread that lands there", async () => {
+  it("warns about a file the other side owns, and redoes it by a draft that says where", async () => {
     showSide("changes");
     const shell = await mountShell("#thread/t1", [LANDED]);
     await answer(shell, "thread.changes", "thread.changes.result", {
@@ -754,19 +754,17 @@ describe("Changes and the changes bar", () => {
     );
     await act(async () => button(shell.$(".thread-bar--warn"), "Redo upstream").click());
     const text =
-      "Redo the change to partition-core/src/Main.java in this thread, which lands in Upstream.";
-    expect(threadStore.getState().draft).toMatchObject({
-      scope: "partition",
-      landsIn: "upstream",
-      text,
-    });
+      "Redo the change to partition-core/src/Main.java upstream, for a merge request there.";
+    expect(threadStore.getState().draft).toMatchObject({ scope: "partition", text });
+    expect(threadStore.getState().draft).not.toHaveProperty("landsIn");
+    expect(shell.posted().filter(({ type }) => type === "thread.start")).toEqual([]);
     expect(window.location.hash).toBe("#thread/new");
     expect(shell.$<HTMLTextAreaElement>("textarea[aria-label='Message Copilot']")?.value).toBe(
       text,
     );
     await act(async () => shell.$('button[aria-label="Send"]')?.click());
     const start = [...shell.posted()].reverse().find((message) => message.type === "thread.start");
-    expect(start?.payload).toMatchObject({ scope: "partition", landsIn: { target: "upstream" } });
+    expect(start?.payload).toEqual({ scope: "partition", title: text });
   });
 
   it("says the worktree was not read, and draws no bar from it", async () => {

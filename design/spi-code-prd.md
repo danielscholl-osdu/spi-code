@@ -52,7 +52,7 @@ What a thread is, its scopes, Lands in, how it starts, what Copilot is told and 
 |---|---|
 | TH-01 | A thread has one scope, set before its first message and fixed after it: All services, one service, Template or Environment. The place it started from is a context attachment, not its identity. |
 | TH-03 | A thread starts as an unsent draft in the centre. No place carries a standing composer. |
-| TH-04 | Lands in is the destination for a thread's code changes. An Asking thread cannot edit files. A thread with a worktree is a code thread. The host's `spi` tool can act on the operator's stack from either kind of thread. |
+| TH-04 | Lands in is the destination for a thread's code changes. Copilot decides it with `start_branch`, and no control asks the operator for it. An Asking thread cannot edit files. A thread with a worktree is a code thread. The host's `spi` tool can act on the operator's stack from either kind of thread. |
 | TH-05 | When a thread owns a piece of work, every surface that shows the work shows the thread and its state and opens it, instead of offering a new thread. |
 | TH-07 | The window opens on Today when an Interrupt arrived since the operator last acknowledged one; otherwise it restores the last thread or place, and Today when there is neither. Settled is stored in the thread's journal: a sent message reopens a thread, and an open thread idle for 7 days settles unless the operator reopened it by hand or a job is running. Between turns the sidebar says what the thread's job is: Running and the command, or Waiting on checks. Delete and Discard are unavailable while a job runs. |
 | TH-08 | A thread with a branch starts in auto-accept edits. Supervised, in the composer's + menu, asks for each edit and each `open_request` from the next one. The `spi` tool also asks only with Supervised on. With Supervised off, Copilot may publish the thread's branch without asking. The changes bar and program cards keep their own controls. T3 Code's Auto and Full access are not offered. |
@@ -94,7 +94,7 @@ A thread offers only what fits its scope and turn:
 | `rollout_status`, `read_run_log`, `job_status`, `update_plan` | Read | Every thread |
 | `gh` | Read | Every thread |
 | `spi` | Command | Every thread |
-| `start_branch` | Local | A service, Template or Environment thread while it is Asking |
+| `start_branch` | Local | A service, Template or Environment thread. It refuses after the first push, and on a branch that holds a change |
 | `view`, `glob`, `grep`; `create`, `edit`, `apply_patch` | Local, Copilot's built-ins | Once the sandbox is proven: the first three with a clone, the rest with a worktree |
 | `sync_template`, `merge_pr` | Change | None: the [Rollout page](spi-code-rollout.md) is the only sender |
 

@@ -5,6 +5,7 @@ export { elapsed } from "@spi-code/contracts";
 
 import {
   blockedWords,
+  branchOf,
   type Card,
   cardFork,
   cardSubject,
@@ -19,7 +20,7 @@ import {
 import { cardStateWords, threadCards } from "./cards.js";
 import { startedJob } from "./jobs.js";
 import { effortWords, FUSION_NAME, modelName } from "./models.js";
-import { scopeLabel } from "./scopes.js";
+import { PLACE_SCOPES, scopeLabel } from "./scopes.js";
 import type {
   AgentEntry,
   Approval,
@@ -176,6 +177,38 @@ function pushReceipt(event: Extract<ThreadWireEvent, { type: "thread.pushed" }>)
   };
 }
 
+const STARTS = {
+  "fork-integration": "from fork_integration, for a pull request into it",
+  upstream: "from upstream's default branch, for a merge request there",
+} as const;
+
+/** A branch starts inside a turn only when Copilot starts it. */
+function branchReceipt(
+  event: Extract<ThreadWireEvent, { type: "thread.landed" }>,
+  scope: string | undefined,
+  turnId: string | undefined,
+  replaced: string | undefined,
+): Receipt | undefined {
+  const landing = branchOf(event.landsIn);
+  if (!landing) return undefined;
+  const place = PLACE_SCOPES.some(({ id }) => id === scope);
+  const start =
+    landing.target === "request"
+      ? `on ${threadRequestName(landing)}'s branch`
+      : landing.target === "fork-main"
+        ? `from ${place ? "main" : "the fork's main"}, for a pull request into it`
+        : STARTS[landing.target];
+  return {
+    kind: "receipt",
+    id: `landed:${event.sequence}`,
+    ...(turnId ? { turnId } : {}),
+    tone: "quiet",
+    text: `${turnId ? "Copilot" : "You"} started`,
+    branch: { name: landing.branch, rest: replaced ? `${start}, in place of ${replaced}` : start },
+    at: event.at,
+  };
+}
+
 export interface ThreadEntriesOptions {
   /** The thread's scope before the journal names it, as for a draft being sent. */
   scope?: string | undefined;
@@ -233,6 +266,7 @@ export function threadEntries(
   let last: ThreadWireEvent["type"] | undefined;
   let fusionProgress: string | undefined;
   let notCopied: Notice | undefined;
+  let branch: string | undefined;
   const open = new Map<string, string>();
   const held = new Set<string>();
   const files = new Set<string>();
@@ -310,6 +344,22 @@ export function threadEntries(
         else put(note);
         break;
       }
+      case "thread.landed": {
+        const started = branchReceipt(event, scope, running ? turn?.turnId : undefined, branch);
+        branch = branchOf(event.landsIn)?.branch;
+        if (!started) break;
+        const call = [...calls.values()].find(
+          ({ name, status }) => name === "start_branch" && status === "running",
+        );
+        const index = call && at.get(call.id);
+        if (!call || index === undefined) put(started);
+        else {
+          entries[index] = started;
+          at.set(started.id, index);
+          calls.delete(call.id);
+        }
+        break;
+      }
       case "thread.pushed":
         put(pushReceipt(event));
         break;
@@ -326,6 +376,7 @@ export function threadEntries(
         });
         break;
       case "thread.discarded":
+        branch = undefined;
         put({
           kind: "receipt",
           id: `discard:${event.sequence}`,

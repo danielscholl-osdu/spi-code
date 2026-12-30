@@ -43,7 +43,7 @@ import { JobChip } from "./JobChip.js";
 import { jobClock } from "./JobRow.js";
 import { ledgerJobs } from "./jobs.js";
 import { jobKey, jobsStore } from "./jobs-store.js";
-import { canBranch, draftLanding, threadLanding } from "./lands-in.js";
+import { canBranch } from "./lands-in.js";
 import { useModelPrefs } from "./model-prefs.js";
 import { catalogModels, displayedChoice, FUSION_START } from "./models.js";
 import { openPlace } from "./open-place.js";
@@ -147,7 +147,6 @@ function DraftPage() {
   const { scope } = draft;
   const state = threadStore.getState();
   const name = { id: scope, label: placeName(scope) };
-  const landsIn = draftLanding(scope, draft.landsIn ?? "asking", state.setDraftLandsIn);
   return (
     <>
       <PaneTitle>
@@ -168,7 +167,6 @@ function DraftPage() {
           starting
           stopping={stopping}
           scope={name}
-          landsIn={{ words: landsIn.words, tip: landsIn.tip }}
           context={[]}
           onRemoveContext={() => {}}
           onSend={() => {}}
@@ -194,7 +192,6 @@ function DraftPage() {
           running={false}
           scope={name}
           onChangeScope={() => openScopePicker({ mode: "change", current: scope })}
-          landsIn={landsIn}
           supervised={supervision(scope, draft.accessMode, state.setDraftAccess)}
           context={draftChips(draft)}
           onRemoveContext={state.removeDraftChip}
@@ -518,7 +515,6 @@ function Conversation({ id }: { id: string }) {
       });
   const runs = lost ? undefined : runningWords(runningJobs(jobs));
   const held = state.chips[id];
-  const landing = state.landing[id];
   const changed = facts && (changeCounts(facts.changes)?.files ?? 0) > 0;
   const crumb: Route = scope ? scopeHead(scope, body).route : { kind: "today" };
   return (
@@ -573,14 +569,6 @@ function Conversation({ id }: { id: string }) {
           stopping={stopping}
           asking={asking}
           scope={scope ? { id: scope, label: scopeLabel(scope) } : { id: "", label: NOT_KNOWN }}
-          landsIn={
-            summary &&
-            threadLanding(
-              summary,
-              landing && "target" in landing ? landing.target : undefined,
-              (target) => state.land(id, target),
-            )
-          }
           supervised={
             summary &&
             supervision(summary.thread.scope, summary.thread.accessMode, (mode) =>
@@ -592,7 +580,6 @@ function Conversation({ id }: { id: string }) {
           canSend={held?.chip.state !== "packing"}
           notice={
             state.failures[id] ??
-            (landing && "reason" in landing ? landing.reason : undefined) ??
             (held && draftNotice(held)) ??
             (state.threads && !summary ? "The host does not know this thread." : undefined)
           }

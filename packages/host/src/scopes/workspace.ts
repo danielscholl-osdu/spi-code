@@ -55,6 +55,8 @@ export type LandingResult =
       readonly landsIn: ThreadLanding;
       /** Takes back what this landing made, for a caller that could not record it. */
       readonly undo?: () => Promise<void>;
+      /** Removes the branch this one replaced, once recorded, or says why it was kept. */
+      readonly removeReplaced?: () => Promise<string | undefined>;
     }
   | { readonly ok: false; readonly error: string };
 
@@ -85,6 +87,14 @@ interface BranchStart {
 interface LandOptions extends PrepareOptions {
   /** Words the branch is named from; the thread's id names it when they give no free name. */
   readonly name?: string | undefined;
+  /** The thread's branch this start takes the place of. It is refused while that branch holds work. */
+  readonly replaces?: ReplacedBranch;
+}
+
+interface ReplacedBranch {
+  readonly landing: Exclude<ThreadLanding, { target: "asking" } | { target: "request" }>;
+  /** What else keeps the branch: a push, or a command at work in it. */
+  readonly held: () => Promise<string | undefined>;
 }
 
 /** A branch name's words: lower case, at most 40 characters, cut between words. */
@@ -174,6 +184,20 @@ async function createClone(
     await rm(staging, { recursive: true, force: true });
   }
 }
+
+interface StoredWorktree {
+  readonly repository: string;
+  readonly clonePath: string;
+  readonly path: string;
+  readonly worktreeId: string;
+  readonly branch: string;
+  readonly baseRef: string;
+}
+
+const worktreeTarget = ({ clonePath, worktreeId, path }: StoredWorktree): WorktreeTarget => ({
+  clone: clonePath,
+  worktree: { id: worktreeId, cwd: path },
+});
 
 const askingRef = "refs/spi/asking";
 const upstreamRef = "refs/spi/upstream";
@@ -286,8 +310,16 @@ export class ScopeWorkspaces {
     if (workspace.fetchError)
       return { ok: false, error: `${workspace.fetchError.remote}: ${workspace.fetchError.error}` };
     const repository = scope.origin.repo.toLowerCase();
-    if (existing)
+    const { replaces } = options;
+    if (existing && !replaces)
       return { ok: false, error: `Thread ${threadId} already holds ${existing.branch}.` };
+    if (
+      replaces &&
+      (request.target === "request" ||
+        existing?.path !== replaces.landing.worktree ||
+        existing.branch !== replaces.landing.branch)
+    )
+      return { ok: false, error: "The thread's recorded worktree is unavailable." };
     let baseRef: string;
     let sourceRepository: string | undefined;
     let sourceBranch: string | undefined;
@@ -346,6 +378,9 @@ export class ScopeWorkspaces {
     const commit = check(base).trim();
     if (request.target === "request" && commit !== request.head)
       return { ok: false, error: "The fetched request head does not match the observed head." };
+    const old = replaces && existing;
+    const kept = old && (await this.whyKept(old, replaces));
+    if (kept) return { ok: false, error: kept };
     return change(async () => {
       const recorded = check(await this.git.worktrees(clone));
       const target = await this.freeWorktree(db, clone, threadId, recorded);
@@ -364,24 +399,34 @@ export class ScopeWorkspaces {
         head = check(await this.git.head(target, options)).trim();
         // The last stop that counts: once the row is written, the landing is returned.
         throwIfStopped(options.signal);
-        db.prepare(
-          `INSERT INTO thread_workspaces
-             (thread_id, repository, clone_path, path, worktree_id, branch, base_ref, head_sha, target, source_repository, source_branch, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        ).run(
-          threadId,
-          repository,
-          clone,
-          target.worktree.cwd,
-          target.worktree.id,
+        const row = {
+          path: target.worktree.cwd,
+          worktreeId: target.worktree.id,
           branch,
           baseRef,
           head,
-          request.target,
-          sourceRepository ?? null,
-          sourceBranch ?? null,
-          Date.now(),
-        );
+          target: request.target,
+        };
+        if (old) this.moveRow(db, threadId, old.branch, row);
+        else
+          db.prepare(
+            `INSERT INTO thread_workspaces
+             (thread_id, repository, clone_path, path, worktree_id, branch, base_ref, head_sha, target, source_repository, source_branch, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ).run(
+            threadId,
+            repository,
+            clone,
+            row.path,
+            row.worktreeId,
+            row.branch,
+            row.baseRef,
+            row.head,
+            row.target,
+            sourceRepository ?? null,
+            sourceBranch ?? null,
+            Date.now(),
+          );
       } catch (error) {
         await undo();
         return { ok: false, error: this.databaseError(db, repository, branch, error) };
@@ -401,11 +446,83 @@ export class ScopeWorkspaces {
               }
             : { ...landed, target: request.target },
         undo: async () => {
-          db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
+          if (old)
+            this.moveRow(db, threadId, branch, {
+              ...old,
+              head: replaces.landing.head,
+              target: replaces.landing.target,
+            });
+          else db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
           await this.inTurn(scope, undefined, undo);
         },
+        ...(old
+          ? {
+              removeReplaced: () =>
+                this.inTurn(scope, undefined, () => this.removeReplaced(old, replaces)).catch(
+                  failure,
+                ),
+            }
+          : {}),
       };
     });
+  }
+
+  /** Points the thread's row from the branch it holds to another of its own. */
+  private moveRow(
+    db: DatabaseSync,
+    threadId: string,
+    from: string,
+    to: {
+      readonly path: string;
+      readonly worktreeId: string;
+      readonly branch: string;
+      readonly baseRef: string;
+      readonly head: string;
+      readonly target: string;
+    },
+  ): void {
+    const { changes } = db
+      .prepare(
+        `UPDATE thread_workspaces
+         SET path = ?, worktree_id = ?, branch = ?, base_ref = ?, head_sha = ?, target = ?
+         WHERE thread_id = ? AND branch = ? AND deleted_at IS NULL`,
+      )
+      .run(to.path, to.worktreeId, to.branch, to.baseRef, to.head, to.target, threadId, from);
+    if (Number(changes) !== 1) throw new Error("The thread's recorded worktree is unavailable.");
+  }
+
+  /** Why a branch may not be replaced: any file or commit of its own, a push, or a read that failed. */
+  private async whyKept(
+    old: StoredWorktree,
+    { landing, held }: ReplacedBranch,
+  ): Promise<string | undefined> {
+    const target = worktreeTarget(old);
+    const status = await this.git.statusAll(target);
+    if (!status.ok) return `The worktree was not read. ${failure(status.error)}`;
+    const [entry] = status.data.split("\0");
+    if (entry)
+      return `${old.branch} holds ${entry.startsWith("!!") ? "a file Git ignores" : "a change"}: ${entry.slice(3)}.`;
+    for (const read of [
+      await this.git.head(target),
+      await this.git.resolveRef({ clone: old.clonePath }, `refs/heads/${old.branch}`),
+    ]) {
+      if (!read.ok) return `The branch was not read. ${failure(read.error)}`;
+      if (read.data.trim() !== landing.head) return `${old.branch} holds a commit of its own.`;
+    }
+    return held();
+  }
+
+  /** Git refuses to remove a worktree changed since the check, or a branch that moved. */
+  private async removeReplaced(
+    old: StoredWorktree,
+    replaces: ReplacedBranch,
+  ): Promise<string | undefined> {
+    const kept = await this.whyKept(old, replaces);
+    if (kept) return kept;
+    const removed = await this.git.rollbackWorktree(worktreeTarget(old), false);
+    if (!removed.ok) return failure(removed.error);
+    const dropped = await this.git.deleteBranch(old.clonePath, old.branch, replaces.landing.head);
+    return dropped.ok ? undefined : failure(dropped.error);
   }
 
   /** A worktree nothing holds: no row, no folder and no entry in Git. */
@@ -689,7 +806,7 @@ export class ScopeWorkspaces {
     `);
   }
 
-  private storedWorktree(db: DatabaseSync, threadId: string) {
+  private storedWorktree(db: DatabaseSync, threadId: string): StoredWorktree | undefined {
     this.storage(db);
     const row = db
       .prepare(

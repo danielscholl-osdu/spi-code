@@ -305,10 +305,21 @@ function ReceiptRow({
         {row.tone === "work" ? (
           <Spinner size={15} />
         ) : (
-          <Icon name={row.tone === "warning" ? "alert" : "tick"} size={15} />
+          <Icon
+            name={row.branch ? "branch" : row.tone === "warning" ? "alert" : "tick"}
+            size={15}
+          />
         )}
       </span>
-      <span className="thread-receipt-text">{row.text}</span>
+      <span className="thread-receipt-text">
+        {row.text}
+        {row.branch && (
+          <>
+            {" "}
+            <code>{row.branch.name}</code> {row.branch.rest}
+          </>
+        )}
+      </span>
       {request && (
         <RequestPill words={request.words} url={request.url} onOpenLink={actions.onOpenLink} />
       )}

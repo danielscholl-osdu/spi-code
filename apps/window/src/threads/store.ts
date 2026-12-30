@@ -13,7 +13,6 @@ import {
 import { createStore } from "zustand/vanilla";
 import type { Route } from "../app/navigation.js";
 import { NOT_RUN, type PendingSend } from "./entries.js";
-import { LANDS_IN_LABELS, type LandsInChoice, landsInChoices } from "./lands-in.js";
 import { AUTO, type ModelPrefs, readModelPrefs } from "./model-prefs.js";
 import { startChoice } from "./models.js";
 import type { ModelChoice } from "./types.js";
@@ -62,8 +61,6 @@ export interface Draft {
   text?: string;
   /** The thread this draft continues, whose finding must be its chip. */
   parent?: string;
-  /** Where the draft's work lands; absent is Asking. */
-  landsIn?: LandsInChoice;
   /** The operator's choice for edits on the branch; absent lets them pass. */
   accessMode?: AccessMode;
   from?: DraftFrom;
@@ -116,22 +113,13 @@ type ThreadsState = {
   refused: { reason: string } | null;
   /** Card decisions sent from this window, by thread and card, until the host answers or refuses. */
   cardDecisions: Readonly<Record<string, Readonly<Record<string, CardDecisionState>>>>;
-  /** A branch being started, or why it did not start. */
-  landing: Readonly<Record<string, { target: LandsInChoice } | { reason: string }>>;
   /** A branch being discarded, or why it was not. */
   discarding: Readonly<Record<string, { state: "discarding" } | { state: "kept"; reason: string }>>;
   setTarget(target: AskTarget | null): void;
-  startDraft(
-    scope: string,
-    target?: AskTarget | null,
-    from?: DraftFrom,
-    text?: string,
-    landsIn?: Draft["landsIn"],
-  ): void;
+  startDraft(scope: string, target?: AskTarget | null, from?: DraftFrom, text?: string): void;
   /** The draft's page showed why its last send started no thread. */
   readFailure(): void;
   setDraftScope(scope: string): void;
-  setDraftLandsIn(choice: LandsInChoice): void;
   setDraftAccess(accessMode: AccessMode): void;
   /** Attaches a row as the draft's one chip, in place of any chip there. */
   attachDraftChip(target: AskTarget): void;
@@ -155,8 +143,6 @@ type ThreadsState = {
   rename(threadId: string, title: string): void;
   /** Whether Copilot asks before each edit, from the next one. */
   setAccess(threadId: string, accessMode: AccessMode): void;
-  /** Starts an Asking thread's branch where it lands, with its history kept. */
-  land(threadId: string, target: Exclude<LandsInChoice, "asking">): void;
   /** Removes the thread's branch and worktree, which nothing was pushed from. */
   discard(threadId: string, onKept?: () => void): void;
   /** The composer took the words back, so what it holds is kept from here on. */
@@ -445,7 +431,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         stopping: without(state.stopping, threadId),
         started: without(state.started, threadId),
         cardDecisions: without(state.cardDecisions, threadId),
-        landing: without(state.landing, threadId),
         discarding: without(state.discarding, threadId),
         undo: state.undo?.id === threadId ? null : state.undo,
       }));
@@ -610,7 +595,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           ),
         ),
         stopping: {},
-        landing: {},
         discarding: {},
         ...(next === draft ? {} : { draft: next }),
       }));
@@ -642,10 +626,9 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       undo: null,
       refused: null,
       cardDecisions: {},
-      landing: {},
       discarding: {},
       setTarget: (target) => set({ target }),
-      startDraft(scope, target, from, text, landsIn) {
+      startDraft(scope, target, from, text) {
         const { draft: before } = get();
         if (before?.sending) replaced.set(draftSerial, before);
         draftSerial += 1;
@@ -656,7 +639,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           ...(text ? { text } : {}),
           ...(target?.parent ? { parent: target.parent } : {}),
           ...(from ? { from } : {}),
-          ...(landsIn ? { landsIn } : {}),
           ...(target ? { subject: { id: target.subject, label: target.label } } : {}),
           ...(target?.origin ? { origin: target.origin } : {}),
           ...(target ? { chip: { state: "packing" } as const } : {}),
@@ -679,19 +661,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       },
       setDraftScope(scope) {
         const { draft } = get();
-        if (!draft) return;
-        if (landsInChoices(scope).includes(draft.landsIn ?? "asking"))
-          set({ draft: { ...draft, scope } });
-        else {
-          const { landsIn: _, ...rest } = draft;
-          set({ draft: { ...rest, scope } });
-        }
-      },
-      setDraftLandsIn(choice) {
-        const { draft } = get();
-        if (!draft || draft.sending !== undefined) return;
-        const { landsIn: _, ...rest } = draft;
-        set({ draft: choice === "asking" ? rest : { ...rest, landsIn: choice } });
+        if (draft) set({ draft: { ...draft, scope } });
       },
       setDraftAccess(accessMode) {
         const { draft } = get();
@@ -764,9 +734,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           ...(draft.parent ? { parent: draft.parent } : {}),
           ...(draft.from?.route.kind === "upstream" ? { startedOn: "upstream" as const } : {}),
           ...(draft.accessMode ? { accessMode: draft.accessMode } : {}),
-          ...(draft.landsIn && draft.landsIn !== "asking"
-            ? { landsIn: { target: draft.landsIn } }
-            : {}),
         };
         const serial = draftSerial;
         const onReply = (reply: Message) => {
@@ -789,9 +756,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             if (stale) pack(stale.id);
             return;
           }
-          const { threadId, thread, landsIn, notice } = reply.payload;
-          const wanted = definition.landsIn?.target;
-          const notLanded = wanted !== undefined && landsIn.target === "asking";
+          const { threadId, thread } = reply.payload;
           set(({ started }) => ({ started: { ...started, [threadId]: thread } }));
           if (choice) set(({ choices }) => ({ choices: { ...choices, [threadId]: choice } }));
           const payload = message(threadId, text, chip?.attachment);
@@ -803,17 +768,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           }));
           if (current) subscribe(threadId);
           const held = chip && draft.subject && { subject: draft.subject, chip };
-          if (notLanded) {
-            const why = `Not sent. ${LANDS_IN_LABELS[wanted]} did not start${notice ? `: ${notice}` : "."}`;
-            set(({ failures, unsent, chips }) => ({
-              failures: { ...failures, [threadId]: why },
-              ...(words.trim() ? { unsent: withWords(unsent, threadId, [words]) } : {}),
-              ...(held ? { chips: { ...chips, [threadId]: held } } : {}),
-            }));
-            showThreads();
-            list();
-            return;
-          }
           sendMessage(threadId, payload, sending.message.at, words, held || undefined);
           if (stopNow) get().stop(threadId);
         };
@@ -871,29 +825,6 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
                 [threadId]: `Supervised did not change. ${failed(reply) ?? "The host gave no result."}`,
               },
             }));
-          list();
-        });
-      },
-      land(threadId, target) {
-        const current = get().landing[threadId];
-        if (current && "target" in current) return;
-        set(({ landing }) => ({ landing: { ...landing, [threadId]: { target } } }));
-        request("thread.land", { threadId, landsIn: { target } }, (reply) => {
-          const reason =
-            reply.type === "thread.landed"
-              ? undefined
-              : (failed(reply) ?? "The host did not start the branch.");
-          const landsIn = reply.type === "thread.landed" ? reply.payload.landsIn : undefined;
-          set(({ landing, threads }) => ({
-            landing: reason ? { ...landing, [threadId]: { reason } } : without(landing, threadId),
-            ...(landsIn && threads
-              ? {
-                  threads: threads.map((row) =>
-                    row.id === threadId ? { ...row, thread: { ...row.thread, landsIn } } : row,
-                  ),
-                }
-              : {}),
-          }));
           list();
         });
       },

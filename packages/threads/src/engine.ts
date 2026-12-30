@@ -314,7 +314,7 @@ export class ThreadEngine<Tool> {
     this.assertOpen();
     const timeline = this.get(id);
     if (this.transitions.has(id) && !this.running.has(id))
-      throw new Error("Thread is busy changing Lands in or deleting; try again shortly.");
+      throw new Error("Thread is busy with its branch or deleting; try again shortly.");
     if (timeline.active && !this.running.has(id))
       throw new Error("Thread requires journal recovery");
     const input = structuredClone(message);
@@ -469,7 +469,7 @@ export class ThreadEngine<Tool> {
     this.assertOpen();
     this.get(id);
     if (this.isRunning(id))
-      throw new Error("Wait for the thread to finish before changing Lands in.");
+      throw new Error("Wait for the thread to finish before starting its branch.");
     this.record(id, [
       {
         type: "thread.landed",
@@ -479,13 +479,28 @@ export class ThreadEngine<Tool> {
     ]);
   }
 
-  /** Lands the thread from inside its own running turn, whose Asking work it ends. */
-  landInTurn(id: string, turnId: string, landsIn: ThreadLanding): void {
-    this.assertOpen();
-    const running = this.running.get(id);
-    if (running?.turn.id !== turnId || running.controller.signal.aborted)
-      throw new Error("The turn ended before the branch started.");
-    this.record(id, [{ type: "thread.landed", landsIn: structuredClone(landsIn) }]);
+  /**
+   * Starts the thread's branch from inside its own running turn, with no push or discard beside it.
+   * `record` refuses once the turn ended.
+   */
+  async landInTurn<T>(
+    id: string,
+    turnId: string,
+    action: (record: (landsIn: ThreadLanding) => void) => Promise<T>,
+  ): Promise<T> {
+    const assertRunning = () => {
+      this.assertOpen();
+      const running = this.running.get(id);
+      if (running?.turn.id !== turnId || running.controller.signal.aborted)
+        throw new Error("The turn ended before the branch started.");
+    };
+    assertRunning();
+    return this.runTransition(id, () =>
+      action((landsIn) => {
+        assertRunning();
+        this.record(id, [{ type: "thread.landed", landsIn: structuredClone(landsIn) }]);
+      }),
+    );
   }
 
   rename(id: string, title: string): string {

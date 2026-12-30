@@ -23,22 +23,32 @@ export interface OfferedTool {
   readonly tier?: ToolTier;
 }
 
-const LANDS_IN: Record<Scope["kind"], string> = {
-  program:
-    "Lands in: Asking only. A program thread reads across every repository and changes no code. When an answer needs a code change, name the service, Template or Environment it belongs in; the operator continues it in a child thread there.",
-  service:
-    "Lands in: Asking (file reads, no branch); Fork · main (a spi/ branch from origin/main, a pull request into main); Fork · fork_integration (a spi/ branch from origin/fork_integration, a pull request into fork_integration); Upstream (a branch from upstream's default branch, a draft merge request on GitLab). Provider and Azure code the fork owns, and the fork's workflows, land on the fork. Shared OSDU code lands Upstream: an upstream change to fork-owned code never arrives by sync and is a port.",
-  template:
-    "Lands in: Asking (file reads), or main (a spi/ branch from origin/main, a pull request into main). Every fork adopts the template's workflows from here.",
-  environment:
-    "Lands in: Asking (file reads), or main (a spi/ branch from origin/main, a pull request into main).",
-};
+/** Where a change belongs, which is Copilot's to decide; the landing guide has the cases. */
+function whereItLands(scope: Scope): string {
+  switch (scope.kind) {
+    case "program":
+      return "Where work lands: nowhere from here. A program thread reads across every repository and changes no code. When an answer needs a code change, name the service, Template or Environment it belongs in; the operator continues it in a child thread there.";
+    case "template":
+      return "Where work lands: main only, on a spi/ branch from origin/main with a pull request into main. Every fork adopts the template's workflows from here.";
+    case "environment":
+      return "Where work lands: main only, on a spi/ branch from origin/main with a pull request into main.";
+    case "service":
+      return [
+        "Where work lands is yours to decide; never ask the operator to choose. The fork's main is the default, for provider and Azure code the fork owns. fork_integration is for work about integration. Each takes a pull request.",
+        scope.upstream
+          ? "Upstream is public: branch from it and open its merge request only when the operator asked for an upstream merge request. Shared OSDU code belongs there; when the operator did not ask, say so and stop."
+          : "Shared OSDU code is not this fork's to change; say so and stop.",
+        "An upstream change to fork-owned code never arrives by sync and is a port.",
+      ].join(" ");
+  }
+}
 
 const LANDED: Record<NonNullable<ReturnType<typeof branchOf>>["target"], string> = {
-  "fork-main": "main",
-  "fork-integration": "fork_integration",
-  upstream: "Upstream",
-  request: "the branch of a request that is already open",
+  "fork-main": "started from main, and its pull request goes into main",
+  "fork-integration":
+    "started from fork_integration, and its pull request goes into fork_integration",
+  upstream: "started from upstream's default branch, and its merge request goes there",
+  request: "is the branch of a request that is already open",
 };
 
 function remotes(scope: Scope, fleet: readonly Scope[]): string {
@@ -91,17 +101,22 @@ export function scopeInstructions(
   );
   const publication =
     tools.some(({ name }) => name === OPEN_REQUEST) && branch
-      ? ` When the work is done, you may call ${OPEN_REQUEST} with a commit message, title and body to publish this branch where Lands in points. Skip it if the operator asked you to leave the branch unpublished. Supervised asks the operator before publishing. Leave .github/ changes for the operator to send from the changes bar.`
+      ? ` When the work is done, you may call ${OPEN_REQUEST} with a commit message, title and body to publish this branch. Skip it if the operator asked you to leave the branch unpublished. Supervised asks the operator before publishing. Leave .github/ changes for the operator to send from the changes bar.`
       : " The operator publishes from the changes bar above the composer.";
+  const starts = tools.some(({ name }) => name === START_BRANCH);
   const authority =
     scope.kind === "program"
       ? "You have no file tools in this thread."
       : `${
           branch
-            ? "This thread is on its own branch, and your folder is its worktree. When the operator asks for a change, edit the files here; SPI Code asks the operator first when they chose to approve each edit."
-            : `This thread is Asking: you read the clone and do not edit files.${
-                tools.some(({ name }) => name === START_BRANCH)
-                  ? ` When the operator asks for a change to files here, that is consent to a branch: call ${START_BRANCH}, then end your turn; SPI Code continues you in the new worktree. A change that belongs Upstream or in fork_integration is the operator's to place with the Lands in chip; say so instead.`
+            ? `This thread is on its own branch, and your folder is its worktree. When the operator asks for a change, edit the files here; SPI Code asks the operator first when they chose to approve each edit.${
+                starts && branch.target !== "request" && scope.kind === "service"
+                  ? ` Before the first push, ${START_BRANCH} starts the branch again from another base when the operator asks. After it, another destination is a new thread.`
+                  : " Another destination is a new thread."
+              }`
+            : `This thread has no branch: you read the clone and do not edit files.${
+                starts
+                  ? ` When the operator asks for a change to files here, that is consent to a branch: say in one line where it lands and why, call ${START_BRANCH} with that base, then end your turn; SPI Code continues you in the new worktree.`
                   : ""
               }`
         }${publication}`;
@@ -129,7 +144,7 @@ export function scopeInstructions(
     `You are SPI Code's Copilot in a thread on the Azure OSDU SPI program. Each service is one line from its upstream GitLab project, through its GitHub fork (${forks.join(", ")}), to the shared stack environment${stack?.kind === "environment" ? ` that ${stack.origin.repo} runs` : ""}.${template?.kind === "template" ? ` The template ${template.origin.repo} supplies every fork's workflows.` : ""}`,
     `This thread's scope is ${scope.title}. ${remotes(scope, fleet)}`,
     "Branch model: a fork's upstream branch mirrors the GitLab project; the cascade merges main and upstream into fork_integration and builds core and Azure; a green cascade opens a Sync to Main pull request into main.",
-    `${LANDS_IN[scope.kind]}${branch ? ` This one lands in ${LANDED[branch.target]}.` : ""}`,
+    `${whereItLands(scope)}${branch ? ` This thread's branch ${LANDED[branch.target]}.` : ""}`,
     ...(scope.kind === "service"
       ? [
           "File ownership follows .github/upstream-filter.yml: fork_owned roots, provider/devops and strip/fork entries are fork; keep/inject entries and service interfaces are upstream; unlisted entries are unknown. Unknown paths get no ownership claim. Propose the smallest split that lands each known file in its owner's thread.",

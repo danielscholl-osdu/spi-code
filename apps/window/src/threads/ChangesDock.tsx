@@ -28,13 +28,13 @@ const ownedFolder = (path: string) =>
     .slice(0, path.startsWith("provider/") ? 2 : 1)
     .join("/");
 
-/** Another thread redoes the change where the file's owner takes it. */
+/** A draft that asks for the change where the file's owner takes it. */
 export function redoElsewhere(scope: string, path: string, owner: OwnerSide) {
-  const upstream = owner === "upstream";
-  askIn(scope, null, {
-    landsIn: upstream ? "upstream" : "fork-main",
-    text: `Redo the change to ${path} in this thread, which lands in ${upstream ? "Upstream" : "Fork · main"}.`,
-  });
+  const where =
+    owner === "upstream"
+      ? "upstream, for a merge request there"
+      : "on a branch from the fork's main";
+  askIn(scope, null, `Redo the change to ${path} ${where}.`);
 }
 
 function OwnerStrip({ facts, scope }: { facts: PlaceFacts; scope: string }) {

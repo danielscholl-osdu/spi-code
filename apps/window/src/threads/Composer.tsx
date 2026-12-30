@@ -5,7 +5,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isCovered } from "../app/covered.js";
 import { isMacPlatform } from "../app/shortcuts.js";
 import { Icon } from "../components/icons/Icon.js";
-import { LandsInChip } from "./LandsInChip.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { CHIP_ONLY_PROMPT, putBack } from "./store.js";
 import type { ComposerProps, PlaceOption } from "./types.js";
@@ -291,7 +290,6 @@ export function Composer(props: ComposerProps) {
         >
           +
         </button>
-        {props.landsIn && <LandsInChip {...props.landsIn} />}
         {running && typed && !props.asking && (
           <span className="thread-steer-hint">
             {`↵ steer · ${isMacPlatform() ? "⌥" : "Alt+"}↵ next turn`}

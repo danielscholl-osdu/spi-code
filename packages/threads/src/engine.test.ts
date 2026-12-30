@@ -2715,12 +2715,16 @@ it("lands inside its own running turn only, renames, and discards back to Asking
   } as const;
   const sent = engine.send(id, { prompt: "Fix it" });
   const { input, finish } = await turn();
-  expect(() => engine.landInTurn(id, "another-turn", landsIn)).toThrow("The turn ended");
-  engine.landInTurn(id, input.turnId, landsIn);
+  const land = async (record: (landing: typeof landsIn) => void) => record(landsIn);
+  await expect(engine.landInTurn(id, "another-turn", land)).rejects.toThrow("The turn ended");
+  await engine.landInTurn(id, input.turnId, async (record) => {
+    await expect(engine.publishInTurn(id, input.turnId, async () => {})).rejects.toThrow("busy");
+    record(landsIn);
+  });
   expect(() => engine.discard(id, landsIn.branch)).toThrow("Wait for the thread");
   finish();
   await sent;
-  expect(() => engine.landInTurn(id, input.turnId, landsIn)).toThrow("The turn ended");
+  await expect(engine.landInTurn(id, input.turnId, land)).rejects.toThrow("The turn ended");
   expect(engine.rename(id, "  Retry the port ")).toBe("Retry the port");
   expect(() => engine.rename(id, "  ")).toThrow("A thread needs a title");
   engine.publish(id, { head: "b".repeat(40), branch: landsIn.branch, remote: "origin" });

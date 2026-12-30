@@ -9,6 +9,7 @@ import { rolloutStatusOffers } from "../../tools/rollout-status.js";
 import { runLogOffers } from "../../tools/run-log.js";
 import { spiGuideTool } from "../../tools/spi-guide.js";
 import { offeredTools, spiReadTools } from "../../tools/spi-reads.js";
+import { startBranchOffers } from "../../tools/start-branch.js";
 import { type Guides, readGuides } from "./guides.js";
 import { programRules, type ScopeKind } from "./knowledge.js";
 import { threadContext } from "./provider.js";
@@ -35,25 +36,55 @@ describe("scope instructions", () => {
     const service = prepare("legal");
     expect(service).toContain(`origin ${legal.origin.repo} on GitHub`);
     expect(service).toContain(`upstream ${legal.upstream.repo} on GitLab`);
-    expect(service).toContain("Fork · fork_integration");
     expect(service).toContain("File ownership follows .github/upstream-filter.yml");
     expect(service).toContain("unlisted entries are unknown");
     const program = prepare("program");
     for (const scope of scopes.list()) {
       if (scope.kind !== "program") expect(program).toContain(scope.origin.repo);
     }
-    expect(program).toContain("Lands in: Asking only.");
-    expect(program).not.toContain("Fork · main");
     expect(program).not.toContain("File ownership follows");
     expect(program).toContain("changes no code");
     expect(program).toContain("no file tools");
-    expect(service).toContain("This thread is Asking: you read the clone and do not edit files.");
+    expect(service).toContain(
+      "This thread has no branch: you read the clone and do not edit files.",
+    );
+  });
+
+  const upstreamWhenAsked =
+    "Upstream is public: branch from it and open its merge request only when the operator asked for an upstream merge request.";
+  it.each([
+    [
+      "a service",
+      "legal",
+      [
+        "The fork's main is the default",
+        "fork_integration is for work about integration",
+        upstreamWhenAsked,
+        "when the operator did not ask, say so and stop",
+        "never ask the operator to choose",
+      ],
+    ],
+    ["Template", "template", ["main only", "with a pull request into main"]],
+    ["Environment", "environment", ["main only", "with a pull request into main"]],
+    ["All services", "program", ["nowhere from here", "changes no code"]],
+  ])("tell %s where its work lands, and name upstream only as asked for", (_name, scope, says) => {
+    const offered = startBranchOffers(scopes.lookup(scope), vi.fn());
+    const text = prepare(scope, [...tools, ...offered.map(({ description }) => description)]);
+    expect(text).toContain("Where work lands");
+    for (const words of says) expect(text).toContain(words);
+    expect(text).not.toContain("Lands in");
+    const consent = "that is consent to a branch: say in one line where it lands and why";
+    expect(text.includes(consent)).toBe(scope !== "program");
+    expect(text.includes(upstreamWhenAsked)).toBe(scope === "legal");
+    expect(text.includes("only when the operator asked for an upstream merge request.")).toBe(
+      scope === "legal",
+    );
   });
 
   it.each([
-    ["fork-main", "This one lands in main."],
-    ["fork-integration", "This one lands in fork_integration."],
-    ["upstream", "This one lands in Upstream."],
+    ["fork-main", "started from main, and its pull request goes into main."],
+    ["fork-integration", "its pull request goes into fork_integration."],
+    ["upstream", "its merge request goes there."],
   ] as const)("tells a thread on a %s branch that it is there, and edits here", (target, lands) => {
     const { instructions } = threadContext({ scopes, tools, redactor: plain }).prepare({
       thread: {
@@ -71,7 +102,7 @@ describe("scope instructions", () => {
     expect(instructions).toContain(lands);
     expect(instructions).toContain("your folder is its worktree");
     expect(instructions).toContain("Shell access is unavailable");
-    expect(instructions).not.toContain("This thread is Asking");
+    expect(instructions).not.toContain("This thread has no branch");
   });
 
   it("close Copilot's session folder in a thread that has file tools", () => {

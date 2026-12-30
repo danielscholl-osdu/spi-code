@@ -77,7 +77,6 @@ function fakeHost() {
   /** No port yet: the preload throws, as it does before the host port arrives. */
   let offline = false;
   let refuseStart: { code: string; message: string } | undefined;
-  let notLanded: string | undefined;
   /** What a refusal adds to its code and message, as whether the host recorded a send. */
   let refusal: Record<string, unknown> = {};
   const send = (type: string, id: string, payload: unknown, kind = "response") =>
@@ -129,23 +128,12 @@ function fakeHost() {
       case "thread.start": {
         if (refuseStart) return send("error", request.id, refuseStart);
         const id = `t${started.length + 1}`;
-        const { landsIn: asked, ...identity } = request.payload;
-        const landsIn =
-          asked && asked.target !== "asking" && !notLanded
-            ? {
-                target: asked.target,
-                branch: "spi/work",
-                baseRef: "refs/remotes/origin/main",
-                worktree: "/w",
-                head: "a".repeat(40),
-              }
-            : { target: "asking" as const };
-        started.push({ id, thread: { ...identity, landsIn } as ThreadSummary["thread"] });
+        const landsIn = { target: "asking" as const };
+        started.push({ id, thread: { ...request.payload, landsIn } });
         return send("thread.started", request.id, {
           threadId: id,
           landsIn,
           thread: summaries().find((summary) => summary.id === id),
-          ...(notLanded ? { notice: notLanded } : {}),
         });
       }
       case "thread.subscribe":
@@ -217,10 +205,6 @@ function fakeHost() {
     },
     refuseStart: (refused?: { code: string; message: string }) => {
       refuseStart = refused;
-    },
-    /** A destination the host could not start, so the thread is left on Asking. */
-    failLanding: (why: string) => {
-      notLanded = why;
     },
     refuseWith: (extra: Record<string, unknown>) => {
       refusal = extra;
@@ -490,7 +474,7 @@ it("opens the scope picker over the page from ⌘N and the compose icon, in side
   expect(window.location.hash).toBe("#thread/new");
   expect(heading()).toBe("What do you want to do in indexer-queue ▾");
   expect(document.activeElement).toBe(container.querySelector("textarea"));
-  expect(container.querySelector(".thread-lands-in-chip")?.textContent).toBe("Lands in Asking▾");
+  expect(container.textContent).not.toMatch(/Lands in|Asking/u);
   expect(document.body.textContent).not.toMatch(/\bclone\b/i);
   expect(host.sent("thread.start")).toEqual([]);
 
@@ -1705,32 +1689,6 @@ describe("a send the host refuses", () => {
     expect(box()).toBe("Why is the sync halted?\nAlso the lag.");
     expect(chipLabels()).toEqual([`${halted.title} · trimmed`]);
     expect(notice()).toBe("Host request failed");
-  });
-});
-
-it("keeps the first message and its chip unsent when the chosen destination did not start", async () => {
-  host.chips.set(PACKED.id, PACKED);
-  host.failLanding("Upstream could not be fetched.");
-  await act(async () => {
-    threadStore.getState().startDraft("partition", null, undefined, undefined, "upstream");
-    threadStore.getState().attachDraftChip({ subject: PACKED.id, label: halted.title });
-  });
-  await act(async () => {
-    threadStore.getState().sendDraft({ words: "Change README.md", chipOnly: false }, (id) => {
-      window.location.hash = `#thread/${id}`;
-    });
-  });
-  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
-    landsIn: { target: "upstream" },
-  });
-  expect(host.sent("thread.send")).toEqual([]);
-  expect(container.querySelector(".thread-notice")?.textContent).toBe(
-    "Not sent. Upstream did not start: Upstream could not be fetched.",
-  );
-  expect(container.querySelector("textarea")?.value).toBe("Change README.md");
-  expect(threadStore.getState().chips.t1).toMatchObject({
-    subject: { id: PACKED.id },
-    chip: { state: "done", ok: true },
   });
 });
 
@@ -3793,127 +3751,91 @@ it("opens a draft holding a sentence asked in Find, in the page's scope, and sen
   expect([...host.sent("thread.start"), ...host.sent("thread.send")]).toEqual([]);
 });
 
-it("lands a Template or Stack draft in Asking or the repository's main, and a draft keeps its choice only where its new scope offers it", async () => {
-  const places = [
-    ["#engineering-system", "Template", "template"],
-    ["#environment", "Stack", "environment"],
-  ] as const;
-  for (const [hash, label, scope] of places) {
-    await go(hash);
-    await click(buttonNamed(`New thread in ${label}`));
-    expect(heading()).toBe(`What do you want to do in ${label} ▾`);
-    await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
-    expect(all("[role=menuitemradio] > span").map((item) => item.textContent)).toEqual([
-      "Asking",
-      "Fork · main",
-    ]);
-    await click(buttonNamed(/^Fork · main/));
-    await type("Bump the base image.");
-    await click(buttonNamed("Send"));
-    expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
-      scope,
-      landsIn: { target: "fork-main" },
-    });
-  }
-
-  await go("#engineering-system");
-  await click(buttonNamed("New thread in Template"));
-  await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
-  await click(buttonNamed(/^Fork · main/));
-  await act(async () => threadStore.getState().setDraftScope("partition"));
-  const chip = () => container.querySelector(".thread-lands-in-chip")?.textContent;
-  expect(chip()).toBe("Lands in Fork · main▾");
-  await act(async () => threadStore.getState().setDraftLandsIn("upstream"));
-  await act(async () => threadStore.getState().setDraftScope("template"));
-  expect(chip()).toBe("Lands in Asking▾");
-  await act(async () => threadStore.getState().setDraftScope("partition"));
-  await type("Only read it.");
-  await click(buttonNamed("Send"));
-  expect(host.sent("thread.start").at(-1)?.payload).toEqual({
-    scope: "partition",
-    title: "Only read it.",
-  });
-});
-
 it.each([
-  ["Fork · main", "fork-main"],
-  ["Fork · fork_integration", "fork-integration"],
-  ["Upstream", "upstream"],
-])("starts a service thread that lands in %s from the draft's chip", async (label, target) => {
-  await go("#service/partition");
-  await click(buttonNamed("New thread in partition"));
-  await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
-  expect(all("[role=menuitemradio] > span").map((item) => item.textContent)).toEqual([
-    "Asking",
-    "Fork · main",
-    "Fork · fork_integration",
-    "Upstream",
-  ]);
-  await click(
-    all("[role=menuitemradio]").find((item) => item.textContent?.startsWith(label)) as HTMLElement,
-  );
+  ["#service/partition", "partition", "partition"],
+  ["#engineering-system", "Template", "template"],
+  ["#environment", "Stack", "environment"],
+])("starts a thread from %s without asking where its work lands", async (hash, label, scope) => {
+  await go(hash);
+  await click(buttonNamed(`New thread in ${label}`));
+  expect(heading()).toBe(`What do you want to do in ${label} ▾`);
+  const composer = container.querySelector(".thread-composer");
+  expect(composer?.textContent).not.toMatch(/Lands in|Asking|Fork · main/u);
   await type("Bump the base image.");
   await click(buttonNamed("Send"));
-  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
-    scope: "partition",
-    landsIn: { target },
+  expect(host.sent("thread.start").at(-1)?.payload).toEqual({
+    scope,
+    title: "Bump the base image.",
   });
+  expect(host.sent("thread.land")).toEqual([]);
 });
 
-it("moves an open Asking thread into a branch from its chip, with its conversation kept", async () => {
-  host.addThread("t1", { scope: "partition", title: "Why is it red?" }, "Open");
-  await act(async () => host.relist());
-  await go("#thread/t1");
-  const base = { threadId: "t1", at: 1 };
-  await act(async () =>
-    host.events("t1", [
-      { ...base, sequence: 1, type: "thread.created", thread: { scope: "partition" } },
-      { ...base, sequence: 2, type: "message.sent", messageId: "m1", message: { prompt: "Why?" } },
-      { ...base, sequence: 3, type: "turn.started", turnId: "u1", messageId: "m1" },
-      { ...base, sequence: 4, type: "assistant.delta", turnId: "u1", text: "A flaky test." },
-      { ...base, sequence: 5, type: "turn.finished", turnId: "u1", outcome: "completed" },
-    ]),
-  );
-  await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
-  await click(buttonNamed(/^Fork · fork_integration/));
-  const [land] = host.sent("thread.land");
-  expect(land?.payload).toEqual({ threadId: "t1", landsIn: { target: "fork-integration" } });
-  expect(container.querySelector(".thread-lands-in-chip")?.textContent).toBe(
-    "Lands in Fork · fork_integration",
-  );
-  expect(all("button.thread-lands-in-chip")).toEqual([]);
-
-  await act(async () => host.fail(land?.id ?? ""));
-  expect(notice()).toBe("Host request failed");
-  await click(all("button.thread-lands-in-chip")[0] as HTMLElement);
-  await click(buttonNamed(/^Fork · main/));
-  const landsIn = {
-    target: "fork-main",
-    branch: "spi/t1",
-    baseRef: "refs/remotes/origin/main",
-    worktree: "/w/t1",
-    head: "a".repeat(40),
-  } as const;
-  const landed = host.sent("thread.land").at(-1);
-  host.silent.add("threads.list");
-  await act(async () => {
-    threadStore.getState().receive(
-      hostMessage({
-        version: PROTOCOL_VERSION,
-        id: landed?.id,
-        kind: "response",
-        type: "thread.landed",
-        payload: { threadId: "t1", landsIn },
-      }),
+const saved = { baseRef: "refs/remotes/origin/main", worktree: "/w/t1", head: "a".repeat(40) };
+it.each<[string, ThreadSummary["thread"]["landsIn"], string | undefined]>([
+  ["no Lands in", undefined, undefined],
+  ["Asking", { target: "asking" }, undefined],
+  [
+    "Fork · main",
+    { target: "fork-main", branch: "spi/t1", ...saved },
+    "You started spi/t1 from the fork's main, for a pull request into it",
+  ],
+  [
+    "Fork · fork_integration",
+    { target: "fork-integration", branch: "spi/t1", ...saved },
+    "You started spi/t1 from fork_integration, for a pull request into it",
+  ],
+  [
+    "Upstream",
+    { target: "upstream", branch: "spi/t1", ...saved },
+    "You started spi/t1 from upstream's default branch, for a merge request there",
+  ],
+  [
+    "an open request",
+    {
+      target: "request",
+      forge: "github",
+      repository: "Azure/osdu-spi-partition",
+      requestNumber: 77,
+      sourceBranch: "agent/retry",
+      branch: "spi/t1",
+      ...saved,
+    },
+    "You started spi/t1 on PR #77's branch",
+  ],
+])(
+  "draws a thread saved with %s, and offers nothing to change",
+  async (_name, landsIn, receipt) => {
+    const thread = { scope: "partition", title: "Why is it red?", ...(landsIn ? { landsIn } : {}) };
+    host.addThread("t1", thread, "Open");
+    await act(async () => host.relist());
+    await go("#thread/t1");
+    const base = { threadId: "t1", at: 1 };
+    await act(async () =>
+      host.events("t1", [
+        { ...base, sequence: 1, type: "thread.created", thread },
+        ...(landsIn && landsIn.target !== "asking"
+          ? [{ ...base, sequence: 2, type: "thread.landed" as const, landsIn }]
+          : []),
+        {
+          ...base,
+          sequence: 3,
+          type: "message.sent",
+          messageId: "m1",
+          message: { prompt: "Why?" },
+        },
+        { ...base, sequence: 4, type: "turn.started", turnId: "u1", messageId: "m1" },
+        { ...base, sequence: 5, type: "assistant.delta", turnId: "u1", text: "A flaky test." },
+        { ...base, sequence: 6, type: "turn.finished", turnId: "u1", outcome: "completed" },
+      ]),
     );
-  });
-  expect(all("button.thread-lands-in-chip")).toEqual([]);
-  expect(container.querySelector(".thread-lands-in-chip")?.textContent).toBe(
-    "Lands in Fork · main",
-  );
-  expect(all(".thread-user-bubble p").map((row) => row.textContent)).toEqual(["Why?"]);
-  expect(container.querySelector(".thread-assistant")?.textContent).toContain("A flaky test.");
-});
+    expect(all(".thread-receipt-text").map((row) => row.textContent)).toEqual(
+      receipt ? [receipt] : [],
+    );
+    expect(container.querySelector(".thread-assistant")?.textContent).toContain("A flaky test.");
+    expect(container.textContent).not.toContain("Lands in");
+    expect(host.sent("thread.land")).toEqual([]);
+  },
+);
 
 const supervised = () => {
   const row = container.querySelector<HTMLElement>(".thread-supervised button");

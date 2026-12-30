@@ -53,7 +53,12 @@ import { rolloutStatusOffers } from "../tools/rollout-status.js";
 import { runLogOffers } from "../tools/run-log.js";
 import { spiGuideTool } from "../tools/spi-guide.js";
 import { spiReadTools, spiToolProvider } from "../tools/spi-reads.js";
-import { CONTINUE_ON_BRANCH, type StartBranch, startBranchOffers } from "../tools/start-branch.js";
+import {
+  BRANCH_BASES,
+  CONTINUE_ON_BRANCH,
+  type StartBranch,
+  startBranchOffers,
+} from "../tools/start-branch.js";
 import { updatePlanOffers } from "../tools/update-plan.js";
 import { type AskingTurnWorkspace, CopilotThreadAdapter } from "./adapter.js";
 import { type FileDiff, readChanges, readFileDiff, type ThreadChanges } from "./changes.js";
@@ -250,7 +255,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       openRequestOffer((turn, details) => publish(turn.threadId, { turn, ...details })),
       ...updatePlanOffers,
       givesEndings(github, () => engine),
-      ...startBranchOffers(scopes.lookup(thread.scope), thread, startBranch),
+      ...startBranchOffers(scopes.lookup(thread.scope), startBranch),
       ...rolloutStatusOffers({ page: rolloutPage, redact: spiRedactor.value }),
       ...runLogOffers(scopes.lookup(thread.scope), () => scopes.list(), {
         latest: options.savedSweep,
@@ -266,28 +271,65 @@ export function openThreadHost(options: ThreadHostOptions) {
       if (!scope) throw new Error("Thread scope is unavailable.");
       return scope;
     };
-    const startBranch: StartBranch = async ({ threadId, turnId, signal }, name) => {
-      const git = await options.git();
-      workspaces ??= options.workspaces(git);
-      const scope = scopeFor(threadId);
-      const result = await workspaces.land(
-        db,
-        scope,
-        threadId,
-        { target: "fork-main" },
-        { signal, name: name ? chipRedactor.text(name) : engine.read(threadId).thread.title },
-      );
-      if (!result.ok) throw new Error(chipRedactor.text(result.error));
-      try {
-        engine.landInTurn(threadId, turnId, result.landsIn);
-      } catch (error) {
-        await result.undo?.();
-        throw error;
-      }
-      branched.add(turnId);
-      options.onThreadsChanged?.();
-      return result.landsIn;
-    };
+    const startBranch: StartBranch = ({ threadId, turnId, signal }, { base, name }) =>
+      engine.landInTurn(threadId, turnId, async (record) => {
+        const { landsIn, pushedHead, title } = engine.read(threadId).thread;
+        const landing = landsIn?.target === "asking" ? undefined : landsIn;
+        const target = BRANCH_BASES[base];
+        if (landing?.target === "request")
+          throw new Error(
+            `${landing.branch} is an open request's branch, so another destination is a new thread.`,
+          );
+        const pushed = `${landing?.branch} was pushed, so another destination is a new thread.`;
+        if (landing && pushedHead) throw new Error(pushed);
+        if (landing?.target === target)
+          return { branch: landing.branch, already: true, moves: branched.has(turnId) };
+        const git = await options.git();
+        workspaces ??= options.workspaces(git);
+        const clone = workspaces.cloneOf(db, threadId);
+        const held = async () => {
+          if (jobs.busy(threadId)) return "A job of this thread is still running.";
+          if (!landing || !clone) return "The thread's recorded worktree is unavailable.";
+          const found = await pushedUnrecorded(git, { clone }, landing);
+          return found === PUSHED ? pushed : found;
+        };
+        const result = await workspaces.land(
+          db,
+          scopeFor(threadId),
+          threadId,
+          { target },
+          {
+            signal,
+            name: name ? chipRedactor.text(name) : title,
+            ...(landing ? { replaces: { landing, held } } : {}),
+          },
+        );
+        if (!result.ok || result.landsIn.target === "asking") {
+          const why = chipRedactor.text(result.ok ? "No branch was started." : result.error);
+          throw new Error(
+            landing ? `${landing.branch} stays as it was, with nothing discarded. ${why}` : why,
+          );
+        }
+        try {
+          record(result.landsIn);
+        } catch (error) {
+          await result.undo?.();
+          throw error;
+        }
+        branched.add(turnId);
+        options.onThreadsChanged?.();
+        const { branch } = result.landsIn;
+        if (!landing) return { branch, moves: true };
+        const kept = await result.removeReplaced?.();
+        return {
+          branch,
+          moves: true,
+          replaced: {
+            branch: landing.branch,
+            ...(kept ? { kept: chipRedactor.text(kept) } : {}),
+          },
+        };
+      });
     /** Why a turn has no copy of its repository, by turn id. */
     const notCopied = new Map<string, string>();
     const resolveWorkspace = async (
@@ -379,24 +421,26 @@ export function openThreadHost(options: ThreadHostOptions) {
           jobApprovals.set(input.turnId, events);
           publicationApprovals.set(input.turnId, events.requestApproval);
           try {
-            const stopped = await runtime.run(input, events);
-            if (stopped || !branched.has(input.turnId)) return stopped;
-            input.signal.throwIfAborted();
-            events.rerun();
-            const request = {
-              ...input,
-              thread: engine.read(input.threadId).thread,
-              message: { ...input.message, prompt: CONTINUE_ON_BRANCH, attachments: [] },
-            };
-            return await runtime.run(
-              {
-                ...request,
-                workspace: await resolveWorkspace(request, { started() {}, finished() {} }),
-                context: context.prepare(request),
-                tools: turnTools.offer(request),
-              },
-              events,
-            );
+            let stopped = await runtime.run(input, events);
+            while (!stopped && branched.delete(input.turnId)) {
+              input.signal.throwIfAborted();
+              events.rerun();
+              const request = {
+                ...input,
+                thread: engine.read(input.threadId).thread,
+                message: { ...input.message, prompt: CONTINUE_ON_BRANCH, attachments: [] },
+              };
+              stopped = await runtime.run(
+                {
+                  ...request,
+                  workspace: await resolveWorkspace(request, { started() {}, finished() {} }),
+                  context: context.prepare(request),
+                  tools: turnTools.offer(request),
+                },
+                events,
+              );
+            }
+            return stopped;
           } finally {
             jobApprovals.delete(input.turnId);
             branched.delete(input.turnId);

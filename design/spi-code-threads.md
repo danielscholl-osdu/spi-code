@@ -27,21 +27,23 @@ A thread has one scope, picked from a fixed list SPI Code seeds from the fleet: 
 
 ## Lands in
 
-Lands in is the only destination a change in that scope can have. It is a chip in the composer.
+Lands in is where a thread's code change goes. Copilot decides it when the operator asks for a change. Nothing asks the operator for it, before the first message or after, and no chip or menu sets it. The operator says it in words when they care.
 
-| Lands in | The branch starts from | A push goes to | It opens |
-|---|---|---|---|
-| Asking | no branch; the shared clone, read only | nothing | nothing |
-| Fork · main | `origin/main` | the fork, a `spi/` branch | a pull request into main |
-| Fork · fork_integration | `origin/fork_integration` | the fork, a `spi/` branch | a pull request into fork_integration |
-| Upstream | upstream's default branch | GitLab | a draft merge request into upstream |
+| Lands in | `start_branch` base | The branch starts from | A push goes to | It opens |
+|---|---|---|---|---|
+| Asking | none | no branch; the shared clone, read only | nothing | nothing |
+| Fork · main | `main` | `origin/main` | the fork, a `spi/` branch | a pull request into main |
+| Fork · fork_integration | `fork_integration` | `origin/fork_integration` | the fork, a `spi/` branch | a pull request into fork_integration |
+| Upstream | `upstream` | upstream's default branch | GitLab | a draft merge request into upstream |
 
-- A service offers all four. Template and Environment offer Asking and Fork · main, which there is a branch from that repository's main. All services offers Asking only, and its chip has no ▾.
-- A thread starts on Asking unless where it starts names a destination. A thread started from an open request works on that request's branch and opens no new request.
-- An Asking thread moves into a worktree later through the same chip, with its history kept.
-- When the operator asks an Asking thread for a change to files, Copilot starts the branch itself on Fork · main with `start_branch`. Asking for a change is the consent, and no second question is put. Starting the branch creates a local worktree. A change that belongs Upstream or in fork_integration is the operator's to place with the chip.
-- Once the branch exists the chip names its destination and is fixed: "Set when the branch started. Another destination is a new thread."
-- The branch is `spi/` and a few words of the thread's title, with a number when that name is taken. One thread holds a branch at a time.
+- A service takes all three bases, and `upstream` only when it has an upstream project. Template and Environment take `main`, which there is that repository's main. An All services thread has no `start_branch`.
+- A thread starts on Asking, and asking for a change is the consent to a branch. Copilot says in one line where the change lands and why, then starts the branch, which creates a local worktree and sends nothing.
+- The fork's main is the default, and fork_integration is for work about integration. An upstream merge request is public, so Copilot branches from upstream only when the operator asked for one. That is an instruction and not a check, and the `landing` guide holds the cases.
+- Before the first push, `start_branch` with another base starts the branch again: the new worktree is made and recorded first, then the old one and its branch are removed. It refuses while the old branch holds a changed file, a file Git ignores or a commit, while a job runs, or when any of that cannot be read. A refusal discards nothing.
+- After the first push another destination is a new thread, and `start_branch` says so.
+- A thread started from an open request works on that request's branch, opens no new request and cannot start again elsewhere.
+- The timeline keeps one receipt for each start, "Copilot started `spi/…` from the fork's main, for a pull request into it", and it stays in sight when the turn folds. A restart names the branch it took the place of.
+- The branch is `spi/` and a few words Copilot gives or the thread's title, with a number when that name is taken. One thread holds a branch at a time.
 - Copilot opens regular pull requests on GitHub. The changes bar opens draft pull requests. On GitLab both open draft merge requests.
 - A maintainer of the upstream project pushes to it. Anyone else pushes to their own GitLab fork of it, which the clone holds as a third remote. The host reads which applies with glab when the thread first lands in Upstream. SPI Code creates no fork: with neither, the card's Push remote reads None, and Create draft MR… is off.
 - Discard removes the worktree and the branch and puts the thread back on Asking with its history. The host reads the remote first, and refuses when the branch is there or could not be read.
@@ -61,7 +63,6 @@ A thread starts as a draft in the centre, and nothing is sent until the operator
 - The draft's heading, "What do you want to do in <scope ▾>", is the only place the scope shows. Up to three suggestions put their words in the composer and send nothing.
 - A draft has no thread card and no side panel until its first message is sent. A draft with a chip and no text sends the chip with a fixed sentence, which the empty composer shows as its placeholder.
 - ⌘N inside a draft moves it to another scope and keeps its text.
-- When the place a draft chose to land cannot start, the thread opens on Asking with the message unsent and says why.
 
 Ask about this is the only Copilot control on a row or popover, and it sends nothing. It reads Ask after the Copilot mark, with the hover title "Ask Copilot about this". It promises a thread about the row, never an outcome, so the request stays in the operator's words. When a thread already owns the row, the control reads that thread's title and status and opens it. A row with no scope to start in and no owning thread has no control. On the service page only rows core has an item for carry it ([the service page](spi-code-service-views.md)).
 
@@ -133,7 +134,7 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 |---|---|---|
 | Read files, search code | Copilot, with `view`, `glob` and `grep`, once the thread has a clone | The sandbox's read paths; no prompt |
 | Edit a file | Copilot, with `create`, `edit` and `apply_patch`, once the thread has a worktree | Passes on the branch; asks with Supervised on |
-| Start the branch | Copilot with `start_branch`, or the operator with the chip | Offered only while a thread that can hold a branch is Asking; it makes a worktree and sends nothing |
+| Start the branch, or start it again elsewhere | Copilot, with `start_branch` | Takes one of the scope's bases and no repository, ref or target. Refused after the first push, and while the branch holds any change. It sends nothing |
 | Read GitHub or GitLab | The host, through SPI tools and `read_run_log` | Typed read tools |
 | Read or wait for pull request checks | The host, through `gh` | The thread's GitHub pull request or a named pull request in the fleet |
 | Commit, push, open a request | The host's own git, gh and glab | The operator presses the changes bar. Copilot uses `open_request` in its running turn. Supervised asks for approval |
@@ -215,7 +216,7 @@ Copilot's file tools run inside the Copilot SDK's sandbox, set through the sessi
 - A thread with a branch starts in auto-accept edits: an edit in the worktree passes without asking, and the changes bar and side panel show what changed. A thread with no branch is supervised, and its edits are refused anyway.
 - Supervised is the last row of the composer's + menu: "Off · edits on the branch don't ask", "On · Copilot asks before each edit". It belongs to the thread, holds in a running turn, and leaves one line in the timeline when it turns on or off. An All services thread has no such row.
 - An edit the sandbox has not yet confirmed asks, and an edit already waiting still waits, whatever the mode.
-- Supervised asks before `open_request` sends the branch. With Supervised off, it commits and pushes only the thread's branch and opens or updates the request at Lands in. Merges stay with the operator.
+- Supervised asks before `open_request` sends the branch. With Supervised off, it commits and pushes only the thread's branch and opens or updates its request. Merges stay with the operator.
 - An approval names the act as a question with its target linked, the facts the host bound, Decline and a button that names the act. An edit's approval shows its diff.
 - Enter alone never approves. A message sent while an approval or card waits declines it and redirects Copilot, and the composer's placeholder says "Send to decline and redirect".
 - The host checks the bound facts again on approval, before anything is sent. A merge is never sent twice: after an interruption its outcome comes from a lookup.
@@ -242,7 +243,7 @@ No tool is offered that raises one now. The [Rollout page](spi-code-rollout.md) 
 
 In a service thread, Changes says of each file whether the fork or upstream owns it, read from the worktree's `.github/upstream-filter.yml`. A path the filter does not list has no owner and no warning, never a guess.
 
-When a changed file's owner does not match where the thread lands, a strip above the changes bar says so: "Upstream owns <file> · the next sync overwrites a change made here" with Redo upstream, or "The fork owns <file> · <folder> is SPI's own code" with Redo on Fork · main. The branch station on the thread card turns amber with it. Redo opens a draft in the same scope with the other destination, naming the file; the change itself stays in this thread. It is a warning and blocks nothing, since some fork changes touch an upstream file on purpose. Copilot gets the same rule in its instructions, so it proposes the split itself.
+When a changed file's owner does not match where the thread lands, a strip above the changes bar says so: "Upstream owns <file> · the next sync overwrites a change made here" with Redo upstream, or "The fork owns <file> · <folder> is SPI's own code" with Redo on Fork · main. The branch station on the thread card turns amber with it. Redo opens a draft in the same scope whose text names the file and the destination, and sets nothing else; the change itself stays in this thread. It is a warning and blocks nothing, since some fork changes touch an upstream file on purpose. Copilot gets the same rule in its instructions, so it proposes the split itself.
 
 ## The thread view
 
@@ -262,7 +263,7 @@ Copilot's plan comes first when it has set one with `update_plan`: up to ten sho
 One thing at a time asks for a decision: an approval or card, then the owner warning, then the changes bar.
 
 - The changes bar shows while no turn runs: the files changed, where the branch goes, Discard, Review, and the one step that sends the branch on, Create draft PR…, Create draft MR… or Push to the open request. A running job hides Discard.
-- Create draft PR… and Create draft MR… confirm first. They commit what is uncommitted with the title, push, and open the draft. The base is not chosen there, because Lands in chose it.
+- Create draft PR… and Create draft MR… confirm first. They commit what is uncommitted with the title, push, and open the draft. The base is not chosen there; it is the one the branch started from.
 - The host reads the forge's sign-in before it commits or pushes. When it cannot, the bar says nothing was pushed and why. When the step that sends the branch on is off and the bar does not say why, a strip gives the reason with Check again.
 - The changes bar asks for a typed value when a push changes a file under `.github/`: the request's number, or the target branch's name for a new request. Copilot leaves those changes for the changes bar.
 - When the remote moved since it was read for the push, the push is refused and Update reads the remote again. After a push with an unconfirmed request, publication looks up the source branch and target on the forge before trying to open a request again.

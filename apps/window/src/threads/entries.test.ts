@@ -1148,3 +1148,69 @@ it("draws a job's line last in the turn that started it, under what Copilot said
     "turn",
   ]);
 });
+
+const landed = (branch: string, target: string) =>
+  ({
+    threadId,
+    sequence: ++sequence,
+    at,
+    type: "thread.landed",
+    landsIn: {
+      target,
+      branch,
+      baseRef: "refs/remotes/origin/main",
+      worktree: `/w/${branch}`,
+      head: "a".repeat(40),
+    },
+  }) as ThreadWireEvent;
+
+it("keeps the branch Copilot started in sight after its turn folds, in place of the call", () => {
+  const running = [
+    ...work(),
+    done("c1"),
+    tool("c2", "start_branch", "tool", { base: "main", name: "Retry the port" }),
+    landed("spi/retry-the-port", "fork-main"),
+  ];
+  expect(rowsOf(running)).toEqual(["user", "turn", "note:Reading.", "call", "receipt"]);
+  const ended = [
+    ...running,
+    done("c2"),
+    event("u1", { type: "assistant.delta", text: "The port retries." }),
+    finish(),
+  ];
+  expect(rowsOf(ended)).toEqual(["user", "turn", "receipt", "answer:The port retries."]);
+  expect(threadEntries(ended, models).entries.find(({ kind }) => kind === "receipt")).toMatchObject(
+    {
+      turnId: "u1",
+      text: "Copilot started",
+      branch: {
+        name: "spi/retry-the-port",
+        rest: "from the fork's main, for a pull request into it",
+      },
+    },
+  );
+});
+
+it("says which branch a restart replaced, and forgets one that was discarded", () => {
+  const rests = (events: ThreadWireEvent[]) =>
+    threadEntries(events, models).entries.flatMap((entry) =>
+      entry.kind === "receipt" && entry.branch ? [entry.branch.rest] : [],
+    );
+  const first = [...work(), landed("spi/one", "fork-main")];
+  expect(rests([...first, landed("spi/two", "upstream")])).toEqual([
+    "from the fork's main, for a pull request into it",
+    "from upstream's default branch, for a merge request there, in place of spi/one",
+  ]);
+  const discarded = event("u1", { type: "thread.discarded", branch: "spi/one" });
+  expect(rests([...first, discarded, landed("spi/two", "fork-integration")])).toEqual([
+    "from the fork's main, for a pull request into it",
+    "from fork_integration, for a pull request into it",
+  ]);
+});
+
+it("names a Template or Stack branch's start as main, with no fork", () => {
+  const template = { ...created, thread: { scope: "template" } } as ThreadWireEvent;
+  expect(threadEntries([template, landed("spi/one", "fork-main")], models).entries).toMatchObject([
+    { text: "You started", branch: { rest: "from main, for a pull request into it" } },
+  ]);
+});

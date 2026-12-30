@@ -15,4 +15,4 @@ Shared OSDU code is upstream's. When a change to it is needed and the operator d
 
 Workflows, build/ and the release-please config on a fork come from the template, and template sync overwrites them there. Name a Template thread for that change. In a Template or Environment thread there is one destination, that repository's main. An All services thread changes no code, so name the thread the change belongs in.
 
-When start_branch offers no choice of base, it starts from main. A change that belongs elsewhere is then the operator's to place; say where it belongs. Once a branch is pushed, another destination is a new thread.
+start_branch takes the destination as its base: main, fork_integration or upstream. A thread that already has a branch can start again from another base when the operator asks, until the first push. The worktree must hold no changes: start_branch discards nothing, and refuses while there is a changed file, an ignored file or a commit. When it refuses, say why; the operator can discard the branch from the changes bar, or start a new thread. Once a branch is pushed, another destination is a new thread.

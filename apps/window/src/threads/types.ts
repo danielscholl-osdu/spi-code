@@ -13,7 +13,6 @@ import type {
 } from "@spi-code/contracts";
 import type { ReactNode } from "react";
 import type { IconName } from "../components/icons/Icon.js";
-import type { LandsInChipProps } from "./lands-in.js";
 import type { ResolveRequest } from "./Markdown.js";
 
 /** How a call or a setup step ended. `unknown` is a step whose end the host never saw. */
@@ -106,6 +105,8 @@ export interface Receipt {
   text: string;
   tone: "ok" | "work" | "quiet" | "warning";
   request?: { words: string; url: string };
+  /** The branch the text ends on, and the words after it. */
+  branch?: { name: string; rest: string };
   /** What came of it, before its time. */
   after?: string;
   at?: number;
@@ -213,8 +214,6 @@ export interface ComposerProps {
   account?: CopilotAccount;
   onRefreshModels?(): void;
   onOpenLink?(url: string): void;
-  /** Where the work lands, in the composer's own row. */
-  landsIn?: LandsInChipProps | undefined;
   /** Whether Copilot asks before each edit on the branch; absent where a scope has none. */
   supervised?: { on: boolean; onChange(on: boolean): void } | undefined;
   /** A turn runs or a message waits for one: Stop shows, and what is sent steers it or waits. */

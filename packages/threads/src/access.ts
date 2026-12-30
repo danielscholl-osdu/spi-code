@@ -11,5 +11,5 @@ export function accessModeOf({
   landsIn,
 }: Pick<ThreadDefinition, "accessMode" | "landsIn">): AccessMode {
   if (accessMode) return accessMode;
-  return landsIn && landsIn.target !== "asking" ? "auto-accept-edits" : "supervised";
+  return landsIn && "branch" in landsIn ? "auto-accept-edits" : "supervised";
 }
