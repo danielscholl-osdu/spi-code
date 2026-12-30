@@ -181,7 +181,7 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 
 - A check is running until it completes. Success and neutral are passed, skipped is skipped, and every other conclusion is failed, one GitHub adds later included. A finished check without a conclusion makes the read incomplete.
 - An ended wait keeps the last complete read it made. A later read that failed or was cut short does not replace it, and neither does Stop or the time limit.
-- A wait recorded before waits kept an ending takes one from its stored result. When that result proves nothing, the wait has no ending and claims no verdict.
+- A wait recorded before waits kept an ending takes one from its stored result. A failed check there gives failed, even beside a check with no conclusion. When that result proves nothing, the wait has no ending, claims no verdict and never says succeeded.
 
 ## The sandbox
 

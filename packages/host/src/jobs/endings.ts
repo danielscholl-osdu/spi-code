@@ -40,22 +40,31 @@ const legacyResult = z.object({
   ),
 });
 
+const unproven = (wait: JobEnded): JobEnded =>
+  wait.outcome === "succeeded"
+    ? {
+        ...wait,
+        outcome: "cancelled",
+        exitCode: null,
+        reason: "This older record does not prove how the checks ended.",
+      }
+    : wait;
+
 /**
  * A check wait recorded before waits were their own kind, whose stored outcome says succeeded even
- * when a check failed. What its result proves gives the ending; otherwise it has none.
+ * when a check failed. What its result proves gives the ending; otherwise it has none, and it does
+ * not say succeeded.
  */
 export function legacyWait(job: JobStatus): JobStatus {
   if (job.kind || job.state !== "ended" || job.argv[0] !== "wait_checks") return job;
   const wait = { ...job, kind: "wait" as const };
   const parsed = legacyResult.safeParse(job.result?.kind === "json" ? job.result.value : undefined);
-  if (!parsed.success) return wait;
+  if (!parsed.success) return unproven(wait);
   const { repo, number, head, state, checks, currentHead, wait: ended } = parsed.data;
   const target = { ...wait, wait: { forge: "github" as const, repository: repo, number, head } };
-  if (
-    state === "unknown" ||
-    checks.some((check) => check.state === "completed" && !check.conclusion)
-  )
-    return target;
+  const complete =
+    state !== "unknown" &&
+    !checks.some((check) => check.state === "completed" && !check.conclusion);
   const read: CheckRead = {
     state: "read",
     at: job.endedAt,
@@ -63,18 +72,20 @@ export function legacyWait(job: JobStatus): JobStatus {
     settled: state !== "pending",
     rows: checks.map(({ name, conclusion, link }) => ({
       name,
-      group: groupOf(conclusion !== null, conclusion),
+      group: groupOf(!!conclusion, conclusion),
       link,
     })),
   };
-  const ending = ended === "completed" ? verdictOf(read, head) : ended;
-  if (!ending) return target;
+  let ending: JobEnding | undefined;
+  if (complete) ending = ended === "completed" ? verdictOf(read, head) : ended;
+  else if (read.rows.some(({ group }) => group === "failed")) ending = "failed";
+  if (!ending) return unproven(target);
   return {
     ...target,
     ending,
     outcome: outcomeOf(ending, null),
     exitCode: null,
-    checks: read,
+    ...(complete ? { checks: read } : {}),
     ...(ending === "head_moved" && currentHead ? { movedTo: currentHead } : {}),
   };
 }

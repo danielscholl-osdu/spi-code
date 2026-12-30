@@ -791,12 +791,64 @@ it.each([
   ["with no result", null],
   ["whose result does not parse", { kind: "json", value: { state: "completed" } }],
   ["with a finished check that has no conclusion", oldResult({ checks: [check("Build", null)] })],
-])("gives an old wait record %s no verdict", (_name, result) => {
-  recordOldWait("old-wait", result, succeeded);
-  const [listed] = new JobLedger(db).list("old");
-  expect(listed).toMatchObject({ state: "ended", kind: "wait" });
-  expect(listed).not.toHaveProperty("ending");
-  expect(listed).not.toHaveProperty("checks");
+  [
+    "with a passed check beside one that has no conclusion",
+    oldResult({ checks: [check("Build", "success"), check("Deploy and Test", null)] }),
+  ],
+  [
+    "whose failed check sits beside one the record cut",
+    oldResult({
+      checks: [
+        check("Build", "failure"),
+        { name: "Deploy and Test", state: "completed", conclusion: "success" },
+      ],
+    }),
+  ],
+])(
+  "gives an old wait record %s no verdict, and does not say it succeeded",
+  async (_name, result) => {
+    recordOldWait("old-wait", result, succeeded);
+    const jobs = host(node(echo));
+    const [listed] = jobs.ledger.list("old");
+    for (const job of [listed, await tools(jobs, "old").status("old-wait")]) {
+      expect(job).toMatchObject({
+        state: "ended",
+        kind: "wait",
+        outcome: "cancelled",
+        exitCode: null,
+        reason: expect.stringContaining("does not prove"),
+      });
+      expect(job).not.toHaveProperty("ending");
+      expect(job).not.toHaveProperty("checks");
+    }
+  },
+);
+
+it.each([
+  ["a check with no conclusion", [check("Build", "failure"), check("Test", null)], false],
+  ["a passed check", [check("Build", "failure"), check("Test", "success")], true],
+  ["a skipped check", [check("Build", "failure"), check("Test", "skipped")], true],
+  ["a neutral check", [check("Build", "failure"), check("Test", "neutral")], true],
+  ["another failure", [check("Build", "failure"), check("Test", "failure")], true],
+  ["nothing else, as a commit status", [check("ci/legacy", "error", "error")], true],
+  ["nothing else, under a name GitHub added", [check("Build", "x")], true],
+])("says an old wait with a failed check beside %s failed", async (_name, checks, kept) => {
+  recordOldWait("old-wait", oldResult({ checks }), succeeded);
+  const jobs = host(node(echo));
+  const [listed] = jobs.ledger.list("old");
+  for (const job of [listed, await tools(jobs, "old").status("old-wait")]) {
+    expect(job).toMatchObject({ ending: "failed", outcome: "failed", exitCode: null });
+    expect((job as JobEnded).checks !== undefined).toBe(kept);
+  }
+});
+
+it("says an old wait on a passed commit status passed", () => {
+  recordOldWait(
+    "old-wait",
+    oldResult({ checks: [check("ci/legacy", "success", "success")] }),
+    succeeded,
+  );
+  expect(new JobLedger(db).list("old")).toMatchObject([{ ending: "passed", outcome: "succeeded" }]);
 });
 
 it("lists an old command record as it was written", () => {
