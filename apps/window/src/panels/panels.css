@@ -12,7 +12,7 @@
 .panel-tab [role="tab"] > svg { flex: none; color: var(--agent-text); }
 .panel-tab .panel-tab-close { display: inline-flex; flex: none; padding: 1px; border-radius: 4px; color: var(--text-muted); }
 .panel-tab .panel-tab-close:hover, .panel-tools button:hover { color: var(--text-strong); }
-.panel-tools { display: inline-flex; flex: none; gap: 2px; margin-left: auto; }
+.panel-tools { display: inline-flex; align-items: center; flex: none; gap: 2px; margin-left: auto; padding-left: 8px; border-left: 1px solid var(--border-soft); }
 .panel-tools button { display: grid; place-items: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--text-muted); cursor: pointer; }
 .panel-body { flex: 1; min-height: 0; padding: 14px 18px; overflow: auto; font-size: var(--text-sm); }
 .panel-body[data-tab="agents"] { padding: 8px; }

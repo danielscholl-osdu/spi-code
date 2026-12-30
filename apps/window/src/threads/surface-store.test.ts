@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import { expect, it, vi } from "vitest";
-import { CARDS_KEY, createSurfaceStore, sideOf } from "./surface-store.js";
+import { CARDS_KEY, createSurfaceStore, jobTab, sideOf } from "./surface-store.js";
 
 const storage = (saved?: string) => ({ getItem: () => saved ?? null, setItem: vi.fn() });
 
@@ -22,6 +22,25 @@ it("keeps a closed panel's tabs for its own thread, and closes with its last tab
   expect(side()).toMatchObject({ open: true, active: "agent:legal" });
   closeTab("t1", "agent:legal");
   expect(side()).toEqual({ open: false, tabs: [] });
+});
+
+it("selects a job's open tab when it is shown again, and closes it alone", () => {
+  const store = createSurfaceStore(storage());
+  const { show, closeTab } = store.getState();
+  const side = () => sideOf(store.getState(), "t1");
+  for (const tab of ["changes", "log:j1", "checks:j1", "log:j2", "log:j1"] as const)
+    show("t1", tab);
+  expect(side()).toMatchObject({
+    active: "log:j1",
+    tabs: ["changes", "log:j1", "checks:j1", "log:j2"],
+  });
+  closeTab("t1", "log:j1");
+  expect(side()).toMatchObject({ open: true, tabs: ["changes", "checks:j1", "log:j2"] });
+  expect([jobTab("log:j2"), jobTab("checks:a:b"), jobTab("changes")]).toEqual([
+    { kind: "log", jobId: "j2" },
+    { kind: "checks", jobId: "a:b" },
+    undefined,
+  ]);
 });
 
 it("goes back to its own width when a widened panel closes", () => {

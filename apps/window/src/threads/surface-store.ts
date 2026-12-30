@@ -3,7 +3,7 @@
 
 import { createStore } from "zustand/vanilla";
 
-/** A side panel tab: one of the thread's own, or an agent's by its id. */
+/** A side panel tab: one of the thread's own, an agent's by its id, or a job's log or checks. */
 export type SideTab =
   | "changes"
   | "sources"
@@ -11,6 +11,13 @@ export type SideTab =
   | `agent:${string}`
   | `log:${string}`
   | `checks:${string}`;
+
+/** What a job's own tab shows, and which job's. */
+export function jobTab(tab: SideTab): { kind: "log" | "checks"; jobId: string } | undefined {
+  for (const kind of ["log", "checks"] as const)
+    if (tab.startsWith(`${kind}:`)) return { kind, jobId: tab.slice(kind.length + 1) };
+  return undefined;
+}
 
 export interface Side {
   tabs: readonly SideTab[];

@@ -228,7 +228,20 @@ The thread card says where the thread works, as a rail of stations from the code
 
 ### The side panel
 
-The side panel exists only in a thread. Its tabs are Changes (files against the branch's base, with counts, owner and diff), Sources (what the thread read, then the sweep evidence behind where it started) and Agents. The SDK runs no agents for SPI Code yet, so no thread shows Agents.
+The side panel exists only in a thread. Its tabs are Changes (files against the branch's base, with counts, owner and diff), Sources (what the thread read, then the sweep evidence behind where it started), Agents, and one tab for each job log or check read the operator opened. The SDK runs no agents for SPI Code yet, so no thread shows Agents.
+
+A log tab is one command's log.
+
+- Its name is the command and the time it started, with a running mark while it runs. Two runs of one command are two tabs, and showing a run again selects the tab it has.
+- Its head has the state, the time and Stop while the command runs, and how it ended after that. Only a failure is red.
+- It follows the newest line. Scrolling up pauses it at a line and Follow newest resumes it. From the start goes to the first line. The footer's status is plain text, and what can be pressed has a border.
+- Output and errors are kept apart, because the order between them is not recorded. The tab names them only when there are errors.
+- It says End of log only once every page was read after the command ended. A log that was not read or is no longer kept, a command that never ran, one that kept no output and a job the thread no longer lists each say so.
+
+A checks tab is the read an ended wait kept, named with the commit. It never reads the forge again.
+
+- Failed checks come first, one row each with its workflow and its link, or the request's checks page when GitHub gave none, then running, passed and skipped, each counted. A group with no checks is left out, and the counts add up to the checks read.
+- Its head has the counts and when they were read. A wait that could not read the checks says so in amber, and one that kept no read says that. Neither shows a count.
 
 ### A request between sweeps
 

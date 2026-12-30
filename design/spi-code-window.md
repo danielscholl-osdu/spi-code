@@ -68,6 +68,13 @@ The budget folds panes by the width left for the centre, not by one window break
 2. When the window less the sidebar cannot hold 480 px and 280 px, the side panel opens as a sheet over the window's right edge, below the top row, at its preferred width and at most the window less 48 px. A sheet closes with Escape or its close button and returns focus to what opened it.
 3. When the window less the sidebar is under 520 px, the sidebar goes off-canvas behind ⌘B and its toggle. Outside a thread, at the default width, that is below 752 px.
 
+The side panel's tabs share its part of the top row.
+
+- Only the tab in view has a close. It sits apart from the panel's own controls, which a line separates at the end of the row.
+- A tab too long for the row shortens its name, never its time, its commit or its running mark. After that the tabs scroll sideways, and the one in view stays in sight.
+- The arrow keys move between tabs. Closing one moves focus to the tab that takes its place, and closing the last closes the panel.
+- Escape closes the panel and returns focus to what opened it. It never stops a job.
+
 ## Where a row's detail opens
 
 Outside a thread nothing opens to the side. A row's detail opens in one of four ways, and each place's page says which of its rows use which.

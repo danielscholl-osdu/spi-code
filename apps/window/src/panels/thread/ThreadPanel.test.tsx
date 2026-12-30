@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  type JobSummary,
   type Message,
   PROTOCOL_VERSION,
   type ThreadWireEvent,
@@ -15,6 +16,7 @@ import { PANES_STORAGE_KEY } from "../../app/pane-layout.js";
 import { Shell } from "../../app/Shell.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, hostMessage, installSpi } from "../../test-utils/harness.js";
+import { jobsStore } from "../../threads/jobs-store.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { type SideTab, sideOf, surfaceStore } from "../../threads/surface-store.js";
 import { clockTime } from "../../time.js";
@@ -140,6 +142,16 @@ afterEach(async () => {
   changesStore.setState(changed, true);
   publicationStore.setState(published, true);
   surfaceStore.setState(surfaces, true);
+  // Forgets the lists, the logs and any read still in flight.
+  jobsStore.getState().receive(
+    hostMessage({
+      version: PROTOCOL_VERSION,
+      id: "gone",
+      kind: "response",
+      type: "error",
+      payload: { code: "host_unavailable", message: "Gone." },
+    }),
+  );
   window.location.hash = "";
 });
 
@@ -244,6 +256,129 @@ describe("a thread's side panel", () => {
     await pressEscape();
     expect(shell.panel()).toBeNull();
     expect(document.activeElement).toBe(shell.toggles()[0]);
+  });
+});
+
+describe("a job's log tab", () => {
+  const startedAt = Date.parse("2026-11-06T15:04:00Z");
+  const run = { threadId: "t1", argv: ["test", "legal"], elapsedMs: 1 };
+  const older: JobSummary = {
+    ...run,
+    jobId: "old",
+    startedAt,
+    state: "ended",
+    endedAt: startedAt + 240_000,
+    outcome: "succeeded",
+    exitCode: 0,
+    ending: "exited",
+  };
+  const newer: JobSummary = {
+    ...run,
+    jobId: "new",
+    startedAt: startedAt + 660_000,
+    state: "running",
+  };
+
+  async function mountJobs() {
+    const shell = await mountShell("#thread/t1", [PARTITION]);
+    const answer = (request: Message, type: string, payload: unknown) =>
+      act(async () =>
+        jobsStore.getState().receive(
+          hostMessage({
+            version: PROTOCOL_VERSION,
+            id: request.id,
+            kind: "response",
+            type,
+            payload,
+          }),
+        ),
+      );
+    const answered = new Set<string>();
+    /** Answers every list and log read until the window asks for nothing more. */
+    const serve = async (log: (jobId: string, stream: string) => object) => {
+      for (;;) {
+        const next = shell
+          .posted()
+          .find(
+            ({ id, type }) =>
+              (type === "thread.jobs" || type === "thread.job.log") && !answered.has(id),
+          );
+        if (!next) return;
+        answered.add(next.id);
+        if (next.type === "thread.jobs")
+          await answer(next, "thread.jobs.result", { threadId: "t1", jobs: [older, newer] });
+        else if (next.type === "thread.job.log") {
+          const { jobId, stream } = next.payload;
+          await answer(next, "thread.job.log.result", {
+            threadId: "t1",
+            jobId,
+            stream,
+            nextOffset: 0,
+            eof: true,
+            ...log(jobId, stream),
+          });
+        }
+      }
+    };
+    const tab = (id: string) => shell.$(`[role=tab][data-tab="log:${id}"]`);
+    const show = (id: string) => act(async () => showSide(`log:${id}`));
+    return { ...shell, serve, tab, show, head: () => shell.$(".job-tab > header") };
+  }
+
+  it("draws two runs of one command apart, each with its own Stop, and closing keeps the focus", async () => {
+    const shell = await mountJobs();
+    await shell.show("old");
+    await shell.show("new");
+    const lines = (jobId: string, stream: string) => ({
+      text: stream === "stdout" ? `${jobId} line\n` : "",
+    });
+    await shell.serve(lines);
+    const names = ["old", "new"].map((id) => shell.tab(id)?.getAttribute("aria-label"));
+    expect(names).toEqual([
+      `spi test legal · ${clockTime(startedAt)}`,
+      `spi test legal · ${clockTime(startedAt + 660_000)} · running`,
+    ]);
+    expect(shell.body()?.textContent).toContain("new line");
+    expect(shell.body()?.textContent).not.toContain("old line");
+
+    await act(async () => shell.tab("old")?.click());
+    await shell.serve(lines);
+    expect(shell.body()?.textContent).toContain("old line");
+    expect(shell.body()?.textContent).toContain("End of log");
+    expect(shell.head()?.querySelector("button")).toBeNull();
+
+    await act(async () => shell.tab("new")?.click());
+    const stop = shell.head()?.querySelector("button");
+    expect(stop?.textContent).toBe("Stop");
+    stop?.focus();
+    await act(async () => stop?.click());
+    const stops = () => shell.posted().filter(({ type }) => type === "thread.job.stop");
+    expect(stops().map(({ payload }) => payload)).toEqual([{ threadId: "t1", jobId: "new" }]);
+    expect(document.activeElement).toBe(shell.tab("new"));
+
+    const close = shell.$("[aria-label^='Close spi test legal']");
+    close?.focus();
+    await act(async () => close?.click());
+    expect(shell.tab("new")).toBeNull();
+    expect(document.activeElement).toBe(shell.tab("old"));
+    await act(async () => {
+      document.activeElement?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+    });
+    expect(shell.panel()).toBeNull();
+    expect(stops()).toHaveLength(1);
+  });
+
+  it("says a log the host no longer has is not available, never that it ended", async () => {
+    const shell = await mountJobs();
+    await shell.show("old");
+    await shell.serve(() => ({ text: "", available: false }));
+    expect(shell.body()?.textContent).toContain("Log not available");
+    expect(shell.body()?.textContent).not.toContain("End of log");
+    await act(async () => showSide("log:missing"));
+    await shell.serve(() => ({ text: "" }));
+    expect(shell.body()?.textContent).toContain("not in the thread's list");
   });
 });
 

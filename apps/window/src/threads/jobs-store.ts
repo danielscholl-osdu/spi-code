@@ -24,6 +24,8 @@ export interface JobLog {
   reading: boolean;
   /** Why the last page was not read. */
   reason?: string;
+  /** The host has no such job or log file, so what is missing was not read as empty. */
+  gone?: true;
 }
 
 type JobsState = {
@@ -169,6 +171,7 @@ export function createJobsStore(
         const page = { text: "", nextOffset: 0, eof: false, ...known, reading: true };
         delete page.reason;
         delete page.final;
+        delete page.gone;
         set(({ logs }) => ({ logs: { ...logs, [key]: page } }));
         request("thread.job.log", { threadId, jobId, stream, offset }, (reply) => {
           const current = get().logs[key];
@@ -179,7 +182,10 @@ export function createJobsStore(
                   text: current.text + reply.payload.text,
                   nextOffset: reply.payload.nextOffset,
                   eof: reply.payload.eof,
-                  ...(ended && reply.payload.eof ? { final: true as const } : {}),
+                  ...(reply.payload.available === false ? { gone: true as const } : {}),
+                  ...(ended && (reply.payload.eof || reply.payload.available === false)
+                    ? { final: true as const }
+                    : {}),
                   reading: false,
                 }
               : {
