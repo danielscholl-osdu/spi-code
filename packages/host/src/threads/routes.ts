@@ -126,12 +126,16 @@ export class ThreadRoutes {
 
   readonly routes: HostRoutes = {
     "threads.active-count": (request, send) => {
+      const jobs = this.host?.jobs.runningJobs() ?? [];
       send({
         version: PROTOCOL_VERSION,
         id: request.id,
         kind: "response",
         type: "threads.active-count.result",
-        payload: { count: this.host?.engine.activeTurnCount() ?? 0 },
+        payload: {
+          count: this.host?.engine.activeTurnCount() ?? 0,
+          ...(jobs.length ? { jobs } : {}),
+        },
       });
     },
     "threads.list": (request, send) => {
@@ -453,7 +457,7 @@ export class ThreadRoutes {
           type: "error",
           payload: {
             code: "thread_busy",
-            message: "A Working or Waiting on you thread cannot be settled.",
+            message: "Settle the thread when its turn, approval or job finishes.",
           },
         });
         return;

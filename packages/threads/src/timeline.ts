@@ -45,11 +45,15 @@ export class Timeline {
   private lastUnreadSequence = 0;
   private codeNotCopied = false;
   private readonly runningAgents = new Set<string>();
+  private readonly jobNoticeIds = new Set<string>();
+  private readonly pendingJobNotices = new Map<number, EventOf<"job.notice">["notice"]>();
+  private jobNoticesHeld = false;
   private lastTurnEnd: { sequence: number; outcome: TurnOutcome } | null = null;
 
   constructor(
     readonly created: EventOf<"thread.created">,
     private readonly redact: (text: string) => string,
+    private readonly hasRunningJob?: (id: string) => boolean,
   ) {
     this.title = created.thread.title;
     this.accessMode = created.thread.accessMode;
@@ -71,6 +75,7 @@ export class Timeline {
     const waiting =
       [...this.cards.values()].some(({ card }) => card.state === "pending") ||
       this.active?.approvals.some(({ request, end }) => request.asked !== false && !end);
+    const jobRunning = this.hasRunningJob?.(this.created.threadId);
     return {
       id: this.created.threadId,
       thread: {
@@ -85,9 +90,11 @@ export class Timeline {
         ? "Waiting on you"
         : this.active
           ? "Working"
-          : this.settledAt === null
-            ? "Open"
-            : "Settled",
+          : jobRunning
+            ? "Waiting on a job"
+            : this.settledAt === null
+              ? "Open"
+              : "Settled",
       sequence: this.sequence,
       updatedAt: this.updatedAt,
       activeAt: this.activeAt,
@@ -95,6 +102,7 @@ export class Timeline {
       ...(this.settledBy === "operator" ? { markedDone: true } : {}),
       ...(this.lastTurnEnd === null ? {} : { lastOutcome: this.lastTurnEnd.outcome }),
       unread: this.lastUnreadSequence > (this.seenSequence ?? this.created.sequence),
+      ...(jobRunning ? { jobRunning: true } : {}),
       ...(this.codeNotCopied ? { codeNotCopied: true } : {}),
       ...(this.runningAgents.size ? { agents: this.runningAgents.size } : {}),
     };
@@ -141,6 +149,20 @@ export class Timeline {
     };
   }
 
+  hasJobNotice(id: string): boolean {
+    return this.jobNoticeIds.has(id);
+  }
+
+  get holdsJobNotices(): boolean {
+    return this.jobNoticesHeld;
+  }
+
+  jobNotices() {
+    const through = Array.from(this.pendingJobNotices.keys()).at(-1);
+    if (this.jobNoticesHeld || through === undefined) return undefined;
+    return { through, notices: [...this.pendingJobNotices.values()] };
+  }
+
   instructions(): string {
     const discarded =
       this.discarded &&
@@ -162,7 +184,8 @@ export class Timeline {
       event.type !== "thread.seen" &&
       event.type !== "thread.renamed" &&
       event.type !== "thread.access-changed" &&
-      event.type !== "thread.sandbox"
+      event.type !== "thread.sandbox" &&
+      event.type !== "thread.stopped"
     )
       this.updatedAt = event.at;
     switch (event.type) {
@@ -225,7 +248,16 @@ export class Timeline {
       case "card.state":
         this.cards.set(event.card.id, { card: event.card, sequence: event.sequence });
         return;
+      case "thread.stopped":
+        this.jobNoticesHeld = true;
+        return;
+      case "job.notice":
+        assert(!this.hasJobNotice(event.notice.id), "Job notice is already in the journal");
+        this.jobNoticeIds.add(event.notice.id);
+        this.pendingJobNotices.set(event.sequence, event.notice);
+        return;
       case "message.sent": {
+        this.jobNoticesHeld = false;
         this.activeAt = event.at;
         this.settledAt = null;
         this.settledBy = null;
@@ -246,6 +278,16 @@ export class Timeline {
       case "turn.started":
         assert(!this.active, "A thread may run only one turn at a time");
         if (!event.host) this.queuedMessage(event.messageId).status = "started";
+        if (event.jobNoticesThrough !== undefined) {
+          assert(
+            !this.jobNoticesHeld && this.pendingJobNotices.has(event.jobNoticesThrough),
+            "Turn has no matching job notices",
+          );
+          for (const sequence of this.pendingJobNotices.keys()) {
+            if (sequence > event.jobNoticesThrough) break;
+            this.pendingJobNotices.delete(sequence);
+          }
+        }
         this.turns.push({
           id: event.turnId,
           messageId: event.messageId,
@@ -297,6 +339,7 @@ export class Timeline {
       }
       case "turn.finished":
         turn.outcome = event.outcome;
+        if (event.outcome === "stopped" && event.reason === "operator") this.jobNoticesHeld = true;
         this.lastTurnEnd = { sequence: event.sequence, outcome: event.outcome };
         this.lastUnreadSequence = event.sequence;
         this.activeAt = event.at;

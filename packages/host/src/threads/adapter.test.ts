@@ -36,6 +36,7 @@ import { sandboxToolList } from "../copilot/sandbox.js";
 import { remember } from "../exec/live-redactor.js";
 import { JobLedger } from "../jobs/ledger.js";
 import { SpiJobs } from "../jobs/spi-jobs.js";
+import * as spiProcess from "../jobs/spi-process.js";
 import { attachHostPort } from "../process/port.js";
 import { WatchRoutes, watchFleet } from "../process/routes.js";
 import { PrivilegedGit } from "../scopes/git.js";
@@ -5224,4 +5225,103 @@ it("tells Copilot which jobs were cancelled by restart on the next completed tur
   session?.finish("spi-restart");
   await expect(next.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
   expect(ledger.restartNotices(first.threadId)).toEqual([]);
+});
+
+it("wakes Copilot only for a background SPI result and guards the idle job through the host routes", async () => {
+  const capturedStatus = readFileSync(
+    new URL("../jobs/fixtures/status.json", import.meta.url),
+    "utf8",
+  );
+  let releaseJob!: () => void;
+  const background = new Promise<void>((resolve) => {
+    releaseJob = resolve;
+  });
+  using _runner = vi
+    .spyOn(spiProcess, "spiRunner")
+    .mockReturnValue(async (argv, directory, signal) => {
+      if (argv[0] === "status") await background;
+      return spiProcess.runSpiProcess(
+        process.execPath,
+        ["-e", `process.stdout.write(${JSON.stringify(capturedStatus)})`],
+        process.env,
+        directory,
+        signal,
+      );
+    });
+  const {
+    runtime,
+    sessions: [operator, woken],
+    open,
+  } = recordedRuntime("job-parent", "job-wake");
+  const port = await connect(runtime);
+  const { threadId } = port;
+  try {
+    if (!operator || !woken) throw new Error("Missing sessions");
+    const sent = port.send({ prompt: "Read the stack" });
+    await port.waitForSend(operator, sent);
+    operator.begin("job-parent");
+    const spi = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "spi");
+    if (!spi?.handler) throw new Error("Missing SPI tool");
+    const run = (command: string) => {
+      const args = { argv: [command, "--json"] };
+      return spi.handler?.(args, {
+        sessionId: operator.id,
+        toolCallId: command,
+        toolName: "spi",
+        arguments: args,
+      });
+    };
+    await expect(run("info")).resolves.toMatchObject({ state: "ended", exitCode: 0 });
+    const pending = await run("status");
+    expect(pending).toMatchObject({ state: "running", jobId: expect.any(String) });
+    operator.finish("job-parent");
+    await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
+    expect(port.events().filter(({ type }) => type === "job.notice")).toEqual([]);
+    await expect(port.response(port.dispatch("threads.list", {}))).resolves.toMatchObject({
+      payload: {
+        threads: [
+          expect.objectContaining({ id: threadId, status: "Waiting on a job", jobRunning: true }),
+        ],
+      },
+    });
+    await expect(port.response(port.dispatch("threads.active-count", {}))).resolves.toMatchObject({
+      payload: { count: 0, jobs: [{ jobId: expect.any(String), argv: ["status", "--json"] }] },
+    });
+    await expect(
+      port.response(port.dispatch("thread.delete", { threadId })),
+    ).resolves.toMatchObject({
+      type: "error",
+      payload: { code: "thread_delete_failed" },
+    });
+    await expect(
+      port.response(port.dispatch("thread.discard", { threadId })),
+    ).resolves.toMatchObject({
+      type: "thread.discarded",
+      payload: { discarded: { outcome: "refused", reason: expect.stringContaining("job") } },
+    });
+
+    releaseJob();
+    const wake = await port.waitForEvent(
+      (event) => event.type === "turn.started" && event.host === true,
+    );
+    const notice = port.events().find((event) => event.type === "job.notice");
+    expect(notice).toMatchObject({
+      notice: {
+        id: expect.any(String),
+        outcome: "succeeded",
+        result: { kind: "json", value: JSON.parse(capturedStatus) },
+      },
+    });
+    await vi.waitFor(() => expect(woken.send).toHaveBeenCalledOnce());
+    expect(woken.send).toHaveBeenCalledWith({ prompt: expect.stringContaining('"deployable"') });
+    woken.begin("job-wake");
+    woken.finish("job-wake");
+    if (wake.type !== "turn.started") throw new Error("Missing host turn");
+    await port.waitForEvent(
+      (event) => event.type === "turn.finished" && event.turnId === wake.turnId,
+    );
+    expect(port.events().filter(({ type }) => type === "turn.started")).toHaveLength(2);
+  } finally {
+    releaseJob();
+  }
 });

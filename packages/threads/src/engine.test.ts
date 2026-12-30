@@ -28,6 +28,7 @@ function harness(
   }),
   recoverDeletedThread?: (id: string) => void,
   redactor?: JournalOutputRedactor,
+  hasRunningJob?: (id: string) => boolean,
 ) {
   const turns: {
     input: RuntimeTurn<string>;
@@ -53,6 +54,7 @@ function harness(
     tools: { offer: () => ["read_current"] },
     ...(recoverDeletedThread ? { recoverDeletedThread } : {}),
     ...(redactor ? { redactor } : {}),
+    ...(hasRunningJob ? { hasRunningJob } : {}),
   });
   async function turn(index = 0) {
     for (let attempt = 0; attempt < 10 && !turns[index]; attempt++) await Promise.resolve();
@@ -81,6 +83,129 @@ it("reopens legacy Auto and keeps the Fusion tier with each new message", async 
   }
   const reopened = harness(database).engine;
   expect(reopened.read(id).messages.map(({ message }) => message)).toEqual([legacy, fusion]);
+  database.close();
+});
+
+const jobNotice = (id: string) => ({
+  id,
+  outcome: "succeeded" as const,
+  exitCode: 0,
+  result: { ready: true },
+});
+
+it("starts one host turn for an idle thread's completed job", async () => {
+  const { engine, database, runtime, turn } = harness();
+  const id = engine.create({ scope: "partition" });
+  const notice = jobNotice("job-one");
+  engine.postJobNotice(id, notice);
+  engine.postJobNotice(id, notice);
+  const woke = await turn();
+  expect(woke.input.context.instructions).toContain("job-one");
+  expect(woke.input.context.instructions).toContain("succeeded");
+  expect(woke.input.context.attachments).toContainEqual({
+    name: "Completed job results",
+    content: JSON.stringify([notice]),
+  });
+  expect(engine.read(id).messages).toEqual([]);
+  expect(engine.eventsSince(id, 0)).toContainEqual(
+    expect.objectContaining({ type: "turn.started", host: true }),
+  );
+  woke.finish();
+  await vi.waitFor(() => expect(engine.isRunning(id)).toBe(false));
+  expect(runtime.run).toHaveBeenCalledOnce();
+  database.close();
+});
+
+it("batches jobs arriving during a turn without deciding its waiting approval", async () => {
+  const { engine, database, runtime, turn } = harness();
+  const id = engine.create({ scope: "partition" });
+  const sent = engine.send(id, { prompt: "Check this", model: "auto", fusionTier: "standard" });
+  const active = await turn();
+  const decision = active.events.requestApproval({
+    approvalId: "edit",
+    kind: "write",
+    detail: "Edit",
+    diff: "+ok",
+  });
+  const notices = [jobNotice("job-one"), jobNotice("job-two")];
+  for (const notice of notices) engine.postJobNotice(id, notice);
+  expect(engine.read(id).status).toBe("Waiting on you");
+  expect(engine.read(id).turns[0]?.approvals[0]?.end).toBeUndefined();
+  expect(runtime.run).toHaveBeenCalledOnce();
+  expect(engine.decideApproval(id, active.input.turnId, "edit", true)).toBe(true);
+  expect(await decision).toBe(true);
+  active.finish();
+  await sent;
+  const woke = await turn(1);
+  expect(woke.input.message).toMatchObject({ model: "auto", fusionTier: "standard" });
+  expect(woke.input.context.attachments).toContainEqual({
+    name: "Completed job results",
+    content: JSON.stringify(notices),
+  });
+  woke.finish();
+  await vi.waitFor(() => expect(engine.isRunning(id)).toBe(false));
+  expect(runtime.run).toHaveBeenCalledTimes(2);
+  database.close();
+});
+
+it("holds notices after Stop across restart and delivers them once on the operator's next send", async () => {
+  const first = harness();
+  const id = first.engine.create({ scope: "partition" });
+  const sent = first.engine.send(id, { prompt: "Run the job" });
+  const active = await first.turn();
+  const stopped = first.engine.stop(id);
+  const notice = { ...jobNotice("job-one"), outcome: "failed" as const, exitCode: 3 };
+  first.engine.postJobNotice(id, notice);
+  active.finish();
+  await stopped;
+  expect(await sent).toBe("stopped");
+  expect(first.runtime.run).toHaveBeenCalledOnce();
+  await first.engine.shutdown();
+
+  const resumed = harness(first.database);
+  await Promise.resolve();
+  expect(resumed.runtime.run).not.toHaveBeenCalled();
+  const follow = resumed.engine.send(id, { prompt: "What came back?" });
+  const resumedTurn = await resumed.turn();
+  expect(resumedTurn.input.message.prompt).toBe("What came back?");
+  expect(resumedTurn.input.context.attachments).toContainEqual({
+    name: "Completed job results",
+    content: JSON.stringify([notice]),
+  });
+  resumedTurn.finish();
+  await follow;
+  await resumed.engine.shutdown();
+
+  const reopened = harness(first.database);
+  reopened.engine.postJobNotice(id, notice);
+  const next = reopened.engine.send(id, { prompt: "Anything else?" });
+  const nextTurn = await reopened.turn();
+  expect(nextTurn.input.context.attachments).toEqual([]);
+  nextTurn.finish();
+  await next;
+  first.database.close();
+});
+
+it("leaves an idle thread open and prevents settling, deleting and discarding while its job runs", () => {
+  let running: string | undefined;
+  const { engine, database } = harness(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    (id) => id === running,
+  );
+  const id = engine.create({ scope: "partition" });
+  running = id;
+  expect(engine.read(id)).toMatchObject({ status: "Waiting on a job", jobRunning: true });
+  expect(engine.list()).toEqual([expect.objectContaining({ id, status: "Waiting on a job" })]);
+  expect(engine.autoSettle(Date.now() + 8 * 24 * 60 * 60 * 1000)).toBe(0);
+  expect(engine.settle(id)).toBe(false);
+  expect(() => engine.discard(id, "spi/test")).toThrow("job");
+  expect(() => engine.delete(id)).toThrow("job");
+  running = undefined;
+  expect(engine.read(id).status).toBe("Open");
+  expect(engine.settle(id)).toBe(true);
   database.close();
 });
 

@@ -118,7 +118,10 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 - In any thread, Copilot can use `spi --help` and `spi <command> --help` to learn how to call the installed CLI. The host passes the argument array directly to the CLI from the job's own folder, using the operator's Kubernetes and Azure sign-ins. An Asking thread still cannot edit repository files.
 - The host refuses `token`, `up`, `down`, `users` and `update`, plus `--source`, `--jar`, `--env-file`, `--show-secrets`, `--watch`/`-w`, `--install-completion` and arguments after `--`. For `spi test`, the service is the only positional argument the host allows because the CLI treats extra words as Maven arguments. The operator can turn on Supervised to approve each SPI call from that thread.
 - One job runs per thread. A quick command returns its result in the call. A longer command returns its job id and keeps running. `job_status` gives its state and elapsed time, along with its exit code and result when it ends. The result is JSON when the CLI returns JSON within the result limit, or a capped tail of stdout and stderr. The host redacts credentials in the result and in the full log it keeps for the operator.
-- Stop ends the local process tree. Quitting cancels running jobs, and a restart cancels any jobs still recorded as running. Copilot is told on the next turn that their effects are unknown.
+- A turn can finish while a job runs. The thread says Waiting on a job between turns. A turn that needs an approval or answer keeps waiting for the operator.
+- When a job that returned an id ends, SPI Code starts a turn with its id, outcome and result. Results that arrive during a turn are kept for the next turn and go in together. An operator message already queued can take them in its turn. A result arriving while an approval or question waits leaves it pending. Quick commands already returned their results in the call.
+- Stop on the thread holds job notices until the operator next sends a message. These notices survive a restart. The job's own Stop ends the local process tree. Quitting cancels running jobs, and a restart cancels any jobs still recorded as running. Copilot is told on the next turn that their effects are unknown.
+- A running job keeps the thread open and makes Delete and Discard unavailable. On Quit, SPI Code names the running jobs and lets the operator keep the app open.
 
 ## The sandbox
 
@@ -191,7 +194,7 @@ When a changed file's owner does not match where the thread lands, a strip above
 
 One thing at a time asks for a decision: an approval or card, then the owner warning, then the changes bar.
 
-- The changes bar shows while no turn runs: the files changed, where the branch goes, Discard, Review, and the one step that sends the branch on, Create draft PR…, Create draft MR… or Push to the open request.
+- The changes bar shows while no turn runs: the files changed, where the branch goes, Discard, Review, and the one step that sends the branch on, Create draft PR…, Create draft MR… or Push to the open request. A running job hides Discard.
 - Create draft PR… and Create draft MR… confirm first. They commit what is uncommitted with the title, push, and open the draft. The base is not chosen there, because Lands in chose it.
 - The host reads the forge's sign-in before it commits or pushes. When it cannot, the bar says nothing was pushed and why. When the step that sends the branch on is off and the bar does not say why, a strip gives the reason with Check again.
 - The changes bar asks for a typed value when a push changes a file under `.github/`: the request's number, or the target branch's name for a new request. Copilot leaves those changes for the changes bar.
@@ -235,8 +238,8 @@ The composer's model control names the thread's model and level. The choice belo
 
 ## Settling and deleting
 
-- Settled is stored in the thread's journal, not derived. A sent message reopens a thread, and one idle for 7 days settles on its own unless the operator reopened it by hand.
-- Delete is on a settled thread's right-click menu. It asks first, naming the thread and any branch it keeps. It has no Undo. A running thread cannot be deleted.
+- Settled is stored in the thread's journal. A sent message reopens a thread, and one idle for 7 days settles on its own unless the operator reopened it by hand or a job is running.
+- Delete is on a settled thread's right-click menu. It asks first, naming the thread and any branch it keeps. It has no Undo. Delete is unavailable during a turn or while a job is running.
 - Delete removes the thread's messages, cards and session link at once. Its scratch folder and Copilot session are recorded for removal. Its branch, worktree and request stay as they are, and a coding agent's own `~/.copilot` is never touched.
 - A thread whose journal cannot be read stays listed as "Can't be read", opens nothing, and names the thread id in its tooltip.
 - A service page lists its threads on its Threads tab ([the service page](spi-code-service-views.md)).

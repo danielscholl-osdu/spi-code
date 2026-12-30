@@ -127,7 +127,14 @@ const unknown = z.literal("not known");
 const summaryFields = {
   id,
   thread: definition,
-  status: z.enum(["Waiting on you", "Working", "Open", "Settled", "Can't be read"]),
+  status: z.enum([
+    "Waiting on you",
+    "Working",
+    "Waiting on a job",
+    "Open",
+    "Settled",
+    "Can't be read",
+  ]),
   sequence,
   updatedAt: sequence,
   settledAt: sequence.nullable(),
@@ -139,6 +146,7 @@ const currentSummary = z.strictObject({
   activeAt: sequence,
   lastOutcome: outcome.optional(),
   unread: z.boolean(),
+  jobRunning: z.literal(true).optional(),
   /** The code was not copied, so its answers come from the sweep alone. */
   codeNotCopied: z.literal(true).optional(),
   /** How many of its agents run. */
@@ -212,6 +220,18 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     request: threadRequest.optional(),
   }),
   z.strictObject({ ...event, type: z.literal("thread.deleted") }),
+  z.strictObject({ ...event, type: z.literal("thread.stopped") }),
+  z.strictObject({
+    ...event,
+    type: z.literal("job.notice"),
+    notice: z.strictObject({
+      id,
+      outcome: z.enum(["succeeded", "failed", "cancelled"]),
+      result: z.json(),
+      exitCode: z.int().nullable(),
+      reason: z.string().optional(),
+    }),
+  }),
   z.strictObject({ ...event, type: z.literal("card.raised"), card: CardSchema }),
   z.strictObject({ ...event, type: z.literal("card.state"), card: CardSchema }),
   z.strictObject({
@@ -242,6 +262,7 @@ export const ThreadEventSchema = z.discriminatedUnion("type", [
     type: z.literal("turn.started"),
     messageId: id,
     host: z.literal(true).optional(),
+    jobNoticesThrough: sequence.optional(),
   }),
   z.strictObject({
     ...turn,
@@ -436,7 +457,10 @@ export const ThreadMessageSchema = z.discriminatedUnion("type", [
   envelope(
     "threads.active-count.result",
     "response",
-    z.strictObject({ count: z.int().nonnegative() }),
+    z.strictObject({
+      count: z.int().nonnegative(),
+      jobs: z.array(z.strictObject({ jobId: id, argv: z.array(z.string()) })).optional(),
+    }),
   ),
   envelope(
     "thread.start",

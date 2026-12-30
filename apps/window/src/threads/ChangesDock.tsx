@@ -119,6 +119,7 @@ export function ChangesDock({
   const bar = changesBar(facts);
   if (!bar || running) return null;
   const { counts, action, guard, request } = bar;
+  const discards = bar.discards && !summary.jobRunning;
   const publishing = outcome?.outcome === "publishing";
   const confirmed = !guard || typed.trim() === guard.expects;
   const publish = (words: string, updates?: number) => {
@@ -268,7 +269,7 @@ export function ChangesDock({
         </form>
       )}
       <OwnerStrip facts={facts} scope={owner} />
-      {asking === "discard" ? (
+      {discards && asking === "discard" ? (
         <div className="thread-bar" role="alertdialog" aria-label="Discard the branch">
           <span className="thread-bar-words">
             Discard {bar.branch} and its {counts.files} changed{" "}
@@ -303,7 +304,7 @@ export function ChangesDock({
           {!opening && action?.kind === "push" && guard && !action.disabled && (
             <GuardInput guard={guard} value={typed} onChange={setTyped} />
           )}
-          {bar.discards && !opening && (
+          {discards && !opening && (
             <button
               type="button"
               className="thread-quiet"

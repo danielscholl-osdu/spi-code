@@ -16,12 +16,20 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { parseAst } from "vitest/node";
 
 const electron = { current: undefined as ReturnType<typeof harness> | undefined };
+const runningJobs = vi.hoisted(() =>
+  vi.fn<() => Promise<{ jobId: string; argv: string[] }[] | undefined>>(),
+);
 vi.mock("./tray.js", () => ({
   createSweepTray: vi.fn((..._args: Parameters<typeof import("./tray.js").createSweepTray>) => ({
     dispose: vi.fn(),
     disconnected: vi.fn(),
   })),
-  trayChannel: () => ({ dispose: vi.fn(), connected: () => false, request: () => false }),
+  trayChannel: () => ({
+    dispose: vi.fn(),
+    connected: () => false,
+    request: () => false,
+    runningJobs,
+  }),
 }));
 vi.mock("./interrupts.js", () => ({
   createInterruptNotifications: vi.fn(
@@ -130,6 +138,7 @@ const hostTree: { stop?: StopHostTree | undefined } = {};
 
 const originalArgv = process.argv;
 beforeEach(() => {
+  runningJobs.mockReset();
   vi.resetModules();
   const current = harness();
   electron.current = current;
@@ -196,11 +205,42 @@ it("tells the host at once when the window closes, reloads, crashes or the app s
   expect(told(navigate(true, true))).toEqual([]);
   expect(told(navigate(false, false))).toEqual([]);
   expect(told(() => window.webContents.emit("render-process-gone"))).toEqual(["window-gone"]);
-  expect(told(() => current.app.emit("before-quit", { preventDefault: vi.fn() }))).toEqual([
-    "window-gone",
-  ]);
+  current.host.postMessage.mockClear();
+  current.app.emit("before-quit", { preventDefault: vi.fn() });
   expect(current.host.kill).not.toHaveBeenCalled();
   await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+  expect(current.host.postMessage).toHaveBeenCalledWith("window-gone");
+});
+
+it("names running SPI jobs and stops the host only after the operator confirms Quit", async () => {
+  const current = electron.current;
+  if (!current) throw new Error("Missing Electron fixture.");
+  const { createDesktop } = await import("./start.js");
+  const handles = await createDesktop({ smoke: false, proof: false, onError: vi.fn() }).start();
+  if (!handles) throw new Error("Missing desktop fixture.");
+  handles.startHost();
+  runningJobs.mockResolvedValue([
+    { jobId: "job-one", argv: ["status", "--json"] },
+    { jobId: "job-two", argv: ["test", "partition"] },
+  ]);
+  const closed = vi.fn();
+  current.app.emit("before-quit", { preventDefault: closed });
+  await vi.waitFor(() => expect(current.dialog.showMessageBox).toHaveBeenCalledOnce());
+  expect(closed).toHaveBeenCalledOnce();
+  expect(current.dialog.showMessageBox).toHaveBeenCalledWith(
+    expect.objectContaining({
+      detail: expect.stringMatching(
+        /spi status --json \(job-one\)\nspi test partition \(job-two\)/u,
+      ),
+    }),
+  );
+  expect(current.host.kill).not.toHaveBeenCalled();
+  expect(current.app.quit).not.toHaveBeenCalled();
+
+  current.dialog.showMessageBox.mockResolvedValueOnce({ response: 1 });
+  current.app.emit("before-quit", { preventDefault: vi.fn() });
+  await vi.waitFor(() => expect(current.app.quit).toHaveBeenCalledOnce());
+  expect(current.host.kill).toHaveBeenCalledOnce();
 });
 
 it("passes a rollout notice to the banners, and opens the Rollout page", async () => {
@@ -591,7 +631,7 @@ it.each(["before quit", "during quit", "during Restart"] as const)(
     if (!window || !updates) throw new Error("Missing window or updates");
     const quit = () => current.app.emit("before-quit", { preventDefault: vi.fn() });
     if (when === "during quit") quit();
-    if (when === "during Restart") expect(updates.restart(install)).toBe(true);
+    if (when === "during Restart") expect(await updates.restart(install)).toBe(true);
     if (when !== "before quit") await vi.waitFor(() => expect(tree).toHaveBeenCalledOnce());
 
     current.powerMonitor.emit("shutdown");
@@ -684,10 +724,10 @@ it.each([
         payload: { now: true },
       }),
     "tray Quit": quit,
-    Restart: () => expect(updates.restart(install)).toBe(true),
+    Restart: async () => expect(await updates.restart(install)).toBe(true),
     "Restart turn count": () => updates.countTurns(),
   };
-  actions[action]();
+  await actions[action]();
   if (action === "activate" || action === "second launch" || action === "tray Open") {
     expect(window.show).toHaveBeenCalledOnce();
     expect(window.focus).toHaveBeenCalledOnce();

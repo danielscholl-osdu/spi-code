@@ -12,6 +12,7 @@ const UNSETTLED: ReadonlySet<ThreadSummary["status"]> = new Set([
   "Open",
   "Working",
   "Waiting on you",
+  "Waiting on a job",
 ]);
 
 export const isServiceScope = (scope: string) =>

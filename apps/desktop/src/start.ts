@@ -18,6 +18,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  dialog,
   ipcMain,
   MessageChannelMain,
   type MessagePortMain,
@@ -299,6 +300,19 @@ export function createDesktop({
   async function start() {
     let updates: ReturnType<typeof bindDesktopUpdates> | undefined;
     const lifecycle = createLifecycle(app, {
+      confirmQuit: async () => {
+        const jobs = child && (await relay?.runningJobs());
+        if (!jobs?.length) return true;
+        const { response } = await dialog.showMessageBox({
+          type: "warning",
+          message: "SPI jobs are still running",
+          detail: `Quitting stops these jobs:\n${jobs.map(({ jobId, argv }) => `spi ${argv.join(" ")} (${jobId})`).join("\n")}`,
+          buttons: ["Keep Open", "Quit"],
+          defaultId: 0,
+          cancelId: 0,
+        });
+        return response === 1;
+      },
       onQuitStart: () => {
         windowGone();
         updates?.stop();

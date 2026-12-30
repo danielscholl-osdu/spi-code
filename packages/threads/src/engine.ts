@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { jobBrief } from "./job-notices.js";
 import { ThreadJournal } from "./journal.js";
 import { type JournalOutputRedactor, journalOutputRedactor } from "./redaction.js";
 import { cutTitle, finishTurn, Timeline } from "./timeline.js";
@@ -11,6 +12,7 @@ import type {
   AccessMode,
   CardEvent,
   DeliveryMode,
+  JobNotice,
   JournalEntry,
   RuntimeEvents,
   ThreadDefinition,
@@ -34,6 +36,7 @@ interface PendingMessage {
   message: ThreadMessage;
   steer?: true;
   stopped?: true;
+  host?: true;
   resolve(outcome: TurnOutcome): void;
   reject(error: unknown): void;
 }
@@ -135,6 +138,9 @@ export class ThreadEngine<Tool> {
       }
     }
     this.autoSettle();
+    for (const timeline of this.threads.values()) {
+      if (timeline.jobNotices()) queueMicrotask(() => this.startNext(timeline));
+    }
   }
 
   create(thread: ThreadDefinition): string {
@@ -170,6 +176,22 @@ export class ThreadEngine<Tool> {
 
   hasThread(id: string): boolean {
     return this.threads.has(id);
+  }
+
+  postJobNotice(id: string, notice: JobNotice): void {
+    const timeline = this.threads.get(id);
+    if (this.closing || !timeline || timeline.hasJobNotice(notice.id)) return;
+    this.record(id, [
+      {
+        type: "job.notice",
+        notice: {
+          ...notice,
+          result: this.redactor.value(notice.result),
+          ...(notice.reason === undefined ? {} : { reason: this.redactor.text(notice.reason) }),
+        },
+      },
+    ]);
+    this.startNext(timeline);
   }
 
   transactCards<T>(write: (emit: (event: CardEvent) => void) => T): T {
@@ -336,8 +358,10 @@ export class ThreadEngine<Tool> {
   }
 
   async stop(id: string): Promise<void> {
-    this.get(id);
+    const timeline = this.get(id);
     const running = this.running.get(id);
+    if (running?.turn.outcome !== "running" && !timeline.holdsJobNotices)
+      this.record(id, [{ type: "thread.stopped" }]);
     if (!running) return;
     const next = this.queues.get(id)?.[0];
     if (running.turn.outcome !== "running" && next) next.stopped = true;
@@ -355,7 +379,8 @@ export class ThreadEngine<Tool> {
     this.assertOpen();
     const timeline = this.get(id);
     const summary = timeline.summary();
-    if (summary.status === "Waiting on you" || summary.status === "Working") return false;
+    if (summary.jobRunning || summary.status === "Waiting on you" || summary.status === "Working")
+      return false;
     if (summary.status !== "Settled")
       this.record(id, [
         {
@@ -462,6 +487,8 @@ export class ThreadEngine<Tool> {
     this.assertOpen();
     this.get(id);
     if (this.isRunning(id)) throw new Error("Wait for the thread to finish before discarding.");
+    if (this.options.hasRunningJob?.(id))
+      throw new Error("Wait for the job to finish before discarding.");
     this.record(id, [{ type: "thread.discarded", branch }]);
   }
 
@@ -525,6 +552,8 @@ export class ThreadEngine<Tool> {
     const summary = this.threads.get(id)?.summary() ?? this.unreadable.get(id);
     if (!summary) throw new Error("Unknown thread");
     if (this.isRunning(id)) throw new Error("Stop the thread before deleting it.");
+    if (this.options.hasRunningJob?.(id))
+      throw new Error("Wait for the job to finish before deleting.");
     const sequence = summary.sequence + 1;
     const result = this.journal.remove(id, () => transaction?.());
     const event = {
@@ -599,7 +628,10 @@ export class ThreadEngine<Tool> {
     if (event.type === "thread.created") {
       assert(!this.threads.has(event.threadId), "Thread already exists");
       assert(event.sequence === 1 && typeof event.thread?.scope === "string", "Invalid thread");
-      this.threads.set(event.threadId, new Timeline(event, this.redactor.text));
+      this.threads.set(
+        event.threadId,
+        new Timeline(event, this.redactor.text, this.options.hasRunningJob),
+      );
     } else if (event.type === "thread.deleted") {
       this.get(event.threadId).apply(event);
       this.threads.delete(event.threadId);
@@ -633,15 +665,50 @@ export class ThreadEngine<Tool> {
 
   private startNext(timeline: Timeline): void {
     const { threadId: id } = timeline.created;
-    if (this.closing || this.running.has(id) || this.transitions.has(id)) return;
+    if (
+      this.closing ||
+      this.running.has(id) ||
+      timeline.active ||
+      this.transitions.has(id) ||
+      this.threads.get(id) !== timeline
+    )
+      return;
+    const jobs = timeline.jobNotices();
     const queue = this.queues.get(id);
     const pending = queue?.shift();
-    if (!pending) return;
     if (!queue?.length) this.queues.delete(id);
-    this.startPending(timeline, pending);
+    if (pending) {
+      this.startPending(timeline, pending, pending.stopped ? undefined : jobs);
+    } else if (jobs) {
+      const previous = timeline.messages.at(-1)?.message;
+      this.startPending(
+        timeline,
+        {
+          id: randomUUID(),
+          host: true,
+          message: {
+            prompt: "Use the completed job results to continue the operator's request.",
+            ...(previous?.model === undefined ? {} : { model: previous.model }),
+            ...(previous?.reasoningEffort === undefined
+              ? {}
+              : { reasoningEffort: previous.reasoningEffort }),
+            ...(previous?.fusionTier === undefined ? {} : { fusionTier: previous.fusionTier }),
+          },
+          resolve() {},
+          reject() {
+            console.error("Could not start a turn for a completed job.");
+          },
+        },
+        jobs,
+      );
+    }
   }
 
-  private startPending(timeline: Timeline, pending: PendingMessage): void {
+  private startPending(
+    timeline: Timeline,
+    pending: PendingMessage,
+    jobs?: ReturnType<Timeline["jobNotices"]>,
+  ): void {
     const { threadId: id } = timeline.created;
     try {
       this.record(id, [
@@ -649,6 +716,8 @@ export class ThreadEngine<Tool> {
           type: "turn.started",
           turnId: randomUUID(),
           messageId: pending.id,
+          ...(pending.host ? { host: true } : {}),
+          ...(jobs ? { jobNoticesThrough: jobs.through } : {}),
         },
       ]);
     } catch (error) {
@@ -673,7 +742,7 @@ export class ThreadEngine<Tool> {
         else signal.addEventListener("abort", boundAbort, { once: true });
       });
       try {
-        return await Promise.race([this.run(timeline, pending, running), promise]);
+        return await Promise.race([this.run(timeline, pending, running, jobs?.notices), promise]);
       } finally {
         clearTimeout(timer);
         signal.removeEventListener("abort", boundAbort);
@@ -687,6 +756,7 @@ export class ThreadEngine<Tool> {
       done,
     };
     this.running.set(id, running);
+    if (pending.host) this.options.onHostTurnChanged?.();
     if (pending.stopped) this.abort(running, "operator");
     void done.then(
       (outcome) => {
@@ -694,6 +764,7 @@ export class ThreadEngine<Tool> {
         if (current) this.running.delete(id);
         pending.resolve(outcome);
         if (current) this.startNext(timeline);
+        if (pending.host) this.options.onHostTurnChanged?.();
       },
       (error) => {
         this.releaseApprovals(running);
@@ -702,6 +773,7 @@ export class ThreadEngine<Tool> {
           this.rejectQueue(id, error);
         }
         pending.reject(error);
+        if (pending.host) this.options.onHostTurnChanged?.();
       },
     );
   }
@@ -715,6 +787,7 @@ export class ThreadEngine<Tool> {
     timeline: Timeline,
     pending: PendingMessage,
     running: RunningTurn,
+    jobs?: readonly JobNotice[],
   ): Promise<TurnOutcome> {
     const { threadId } = timeline.created;
     const thread = timeline.summary().thread;
@@ -757,11 +830,14 @@ export class ThreadEngine<Tool> {
       const tools = await this.options.tools.offer(request, workspace);
       signal.throwIfAborted();
       const recovery = timeline.instructions();
-      const instructions = [context.instructions, recovery].filter(Boolean).join("\n\n");
+      const jobResults = jobs && jobBrief(jobs);
+      const instructions = [context.instructions, recovery, jobResults?.instructions]
+        .filter(Boolean)
+        .join("\n\n");
       const summary = timeline.cardSummary();
-      const attachments = summary
-        ? [...context.attachments, summary.attachment]
-        : context.attachments;
+      const attachments = [...context.attachments];
+      if (summary) attachments.push(summary.attachment);
+      if (jobResults) attachments.push(jobResults.attachment);
       const stopped = await this.options.runtime.run(
         { ...request, workspace, context: { attachments, instructions }, tools },
         this.runtimeEvents(threadId, running),

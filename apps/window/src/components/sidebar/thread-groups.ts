@@ -36,7 +36,12 @@ export function showsFolded(
   kept: ReadonlySet<string>,
 ): boolean {
   if (kept.has(id)) return true;
-  if (status === "Waiting on you" || status === "Working" || status === "Can't be read")
+  if (
+    status === "Waiting on you" ||
+    status === "Working" ||
+    status === "Waiting on a job" ||
+    status === "Can't be read"
+  )
     return true;
   if (status !== "Open" || lastOutcome === undefined) return false;
   return lastOutcome === "failed" || unread;
@@ -56,6 +61,7 @@ export function threadState(
   { files, request: swept }: ThreadReads,
 ): string | undefined {
   if (thread.status === "Waiting on you") return "Needs approval";
+  if (thread.status === "Waiting on a job") return thread.status;
   if (thread.agents) return `${thread.agents} ${thread.agents === 1 ? "agent" : "agents"}`;
   if (thread.codeNotCopied) return "Sweep only";
   const { request, landsIn, pushedHead } = thread.thread;

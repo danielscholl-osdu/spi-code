@@ -305,7 +305,9 @@ function Conversation({ id }: { id: string }) {
   const locked =
     status === "Working" || status === "Waiting on you"
       ? "Settle it when this turn ends"
-      : undefined;
+      : status === "Waiting on a job"
+        ? "Settle it when this job ends"
+        : undefined;
   const settles = summary !== undefined && status !== "Can't be read" && !locked;
   useEffect(() => {
     if (!settles) return;

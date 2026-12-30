@@ -28,6 +28,7 @@ export class SpiJobs {
     private readonly root: string,
     private readonly run: RunSpi,
     private readonly inlineMs = INLINE_MS,
+    private readonly onRunningChanged?: () => void,
   ) {
     this.ledger = new JobLedger(db);
     this.ledger.recover();
@@ -40,6 +41,13 @@ export class SpiJobs {
 
   busy(threadId: string): string | undefined {
     return this.active.get(threadId)?.jobId;
+  }
+
+  runningJobs() {
+    return [...this.active].flatMap(([threadId, { jobId }]) => {
+      const job = this.ledger.get(threadId, jobId);
+      return job?.state === "running" ? [{ jobId, argv: job.argv }] : [];
+    });
   }
 
   async start(threadId: string, argv: string[]) {
@@ -56,9 +64,10 @@ export class SpiJobs {
       clearTimeout(timer);
     });
     this.active.set(threadId, { jobId, stop, done });
+    this.runningChanged();
     const inline = done.then(
       (job) => {
-        if (background) {
+        if (background && stop.signal.reason !== APP_QUIT) {
           for (const listener of this.listeners) {
             try {
               listener(job);
@@ -67,9 +76,11 @@ export class SpiJobs {
             }
           }
         }
+        this.runningChanged();
         return job;
       },
       (error: unknown) => {
+        this.runningChanged();
         if (background) console.error("Could not record the outcome of an SPI job.");
         throw error;
       },
@@ -105,6 +116,14 @@ export class SpiJobs {
   log(threadId: string, jobId: string, stream: JobStream, offset: number) {
     if (!this.ledger.get(threadId, jobId)) throw new Error("This thread has no job with that ID.");
     return readJobLog(join(this.root, jobId), stream, offset);
+  }
+
+  private runningChanged() {
+    try {
+      this.onRunningChanged?.();
+    } catch {
+      console.error("Could not publish the running SPI jobs.");
+    }
   }
 
   private async execute(

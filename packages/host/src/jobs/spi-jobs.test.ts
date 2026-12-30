@@ -491,10 +491,13 @@ it("persists an interrupted-job notice across an ordinary quit", async () => {
     setInterval(() => {}, 1000);
   `);
   const jobs = host((argv, dir, signal) => run([ready, ...argv], dir, signal), 50);
+  const onEnded = vi.fn();
+  jobs.onEnded(onEnded);
   const { jobId, state } = await jobs.start("thread", ["status"]);
   expect(state).toBe("running");
   await vi.waitFor(() => expect(existsSync(ready)).toBe(true), { timeout: 5000 });
   await jobs.close();
+  expect(onEnded).not.toHaveBeenCalled();
   db.close();
   db = openStore(path);
   const reopened = host(vi.fn());

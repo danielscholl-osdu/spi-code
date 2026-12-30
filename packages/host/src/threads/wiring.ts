@@ -205,6 +205,10 @@ export function openThreadHost(options: ThreadHostOptions) {
       db,
       join(dirname(storePath), "spi-jobs"),
       spiRunner(options.env, options.spiPath),
+      undefined,
+      () => {
+        if (!cardAbort.signal.aborted) options.onThreadsChanged?.();
+      },
     );
     const jobApprovals = new Map<string, RuntimeEvents>();
     const jobOffers = spiJobOffers(jobs, ({ threadId, turnId }) => {
@@ -389,6 +393,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       workspace: { resolve: resolveWorkspace },
       context,
       tools: turnTools,
+      hasRunningJob: (id) => jobs.busy(id) !== undefined,
+      ...(options.onThreadsChanged ? { onHostTurnChanged: options.onThreadsChanged } : {}),
       redactor: {
         text: (value) => profiles.journal.text(value),
         value: (value) => profiles.journal.value(value),
@@ -407,6 +413,17 @@ export function openThreadHost(options: ThreadHostOptions) {
       onUnreadableThread: () => console.error("A damaged thread journal was set aside."),
       recoverDeletedThread: queueDeletion,
     });
+    const stopJobNotices = jobs.onEnded(
+      ({ threadId, jobId, outcome, result, exitCode, reason }) => {
+        engine.postJobNotice(threadId, {
+          id: jobId,
+          outcome,
+          result,
+          exitCode,
+          ...(reason === undefined ? {} : { reason }),
+        });
+      },
+    );
     cards = new CardStore(db, engine, spiRedactor.value, options.onThreadsChanged, (card) => {
       if (card.tool === "sync_template" || card.tool === "merge_pr")
         void options.requestSweep?.().catch(() => {
@@ -445,6 +462,7 @@ export function openThreadHost(options: ThreadHostOptions) {
       mergeReconciler.stop();
       cardAbort.abort();
       cards.stopWaiting();
+      stopJobNotices();
     };
     reconcileAll();
     const settlement = setInterval(
@@ -689,6 +707,8 @@ export function openThreadHost(options: ThreadHostOptions) {
       },
       discard: async (id: string): Promise<DiscardOutcome> => {
         try {
+          if (jobs.busy(id))
+            return { outcome: "refused", reason: "Wait for the job to finish before discarding." };
           return await engine.transition(id, async (): Promise<DiscardOutcome> => {
             const { landsIn, pushedHead } = engine.read(id).thread;
             if (!landsIn || landsIn.target === "asking")
@@ -709,6 +729,7 @@ export function openThreadHost(options: ThreadHostOptions) {
         }
       },
       delete: async (id: string) => {
+        if (jobs.busy(id)) throw new Error("Wait for the job to finish before deleting.");
         return engine.transition(id, async () => {
           const git = await options.git();
           workspaces ??= options.workspaces(git);

@@ -280,8 +280,24 @@ function journalEntry(payload: string): JournalEntry {
         throw new Error("Invalid steered message event");
       break;
     case "thread.deleted":
+    case "thread.stopped":
       strictKeys(entry, ["type"]);
       break;
+    case "job.notice": {
+      strictKeys(entry, ["type", "notice"]);
+      const notice = object(entry.notice);
+      strictKeys(notice, ["id", "outcome", "result", "exitCode"], ["reason"]);
+      if (
+        !nonemptyString(notice.id) ||
+        (notice.outcome !== "succeeded" &&
+          notice.outcome !== "failed" &&
+          notice.outcome !== "cancelled") ||
+        (notice.exitCode !== null && !Number.isSafeInteger(notice.exitCode)) ||
+        (notice.reason !== undefined && typeof notice.reason !== "string")
+      )
+        throw new Error("Invalid job notice");
+      break;
+    }
     case "card.raised":
     case "card.state":
       strictKeys(entry, ["type", "card"]);

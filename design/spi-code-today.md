@@ -176,7 +176,7 @@ A row's right-click menu also opens with Shift+F10 or the context-menu key.
 - A service: New thread in X, Open X, Pin or Unpin, then Open on GitHub and, when core read it, Open upstream on GitLab.
 - Today: New All services thread, Open, then Open osdu-spi on GitHub and Open osdu-spi-stack on GitHub.
 - Upstream: New thread on Upstream and Open.
-- A thread: Open and Settle (⌘⇧S), with Settle offered only while the thread is open, not Working or Waiting. A settled thread offers Reopen and Delete; a Can't be read thread offers Delete. Delete asks first.
+- A thread: Open and Settle (⌘⇧S), with Settle offered while the thread is Open. A settled thread offers Reopen and Delete; a Can't be read thread offers Delete. Delete asks first and is unavailable while a job runs.
 
 ⌘⇧G (Ctrl+Shift+G on Windows) opens GitHub's Code page for the repository the open page is home to: a service, Template or Stack. On Overview, Forks, Releases and Security it does nothing.
 
@@ -197,7 +197,7 @@ A thread row's second line says where the thread stands, and there is none when 
 
 Today, Upstream, each service and Other threads are groups. Clicking a group's row opens its page and unfolds it; clicking the open group's row again folds it. There is no chevron.
 
-Folded, a group still shows each thread that is Waiting, Working, Failed or Can't be read, a Done or Stopped thread while it is unread, and the thread open in the centre or focused by the keyboard, so a thread cannot vanish when its turn finishes. It hides read Done and Stopped threads and new threads with no turn yet.
+Folded, a group still shows each thread that is Waiting, Working, Waiting on a job, Failed or Can't be read, a Done or Stopped thread while it is unread, and the thread open in the centre or focused by the keyboard, so a thread cannot vanish when its turn finishes. It hides read Done and Stopped threads and new threads with no turn yet.
 
 ## Starting a thread
 
@@ -219,13 +219,14 @@ The word is "thread", never "chat". A sidebar thread row draws one mark at its r
 | Waiting | Waiting on you | amber !, "Needs approval" |
 | Failed | Open, last turn failed | red ✕ |
 | Working | Working | spinner |
+| Waiting on a job | A job runs between turns | its age; the second line reads Waiting on a job |
 | Done | Open, last turn completed | dot until read, then its age |
 | Stopped | Open, last turn stopped or cancelled | dot until read, then its age |
 | (none) | Open, no turn yet | its age |
 | Can't be read | Can't be read | none; the row's title reads Can't be read |
 | (none) | Settled | in the Settled list |
 
-A finished turn of any outcome you have not seen is unread. A thread with no record of being seen counts as seen when it was created. A reopened thread shows its last outcome. An open thread idle for 7 days settles by itself, unless you reopened it by hand.
+A finished turn of any outcome you have not seen is unread. A thread with no record of being seen counts as seen when it was created. A reopened thread shows its last outcome. An open thread idle for 7 days settles by itself, unless you reopened it by hand. A running job keeps its thread from settling.
 
 ## Narrow window
 

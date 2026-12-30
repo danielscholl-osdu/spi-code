@@ -245,6 +245,8 @@ export interface ThreadEngineOptions<Tool> {
   /** Supply the journal profile from createToolOutputRedactor to include host-known secrets. */
   redactor?: JournalOutputRedactor;
   onUnreadableThread?(id: string): void;
+  hasRunningJob?(id: string): boolean;
+  onHostTurnChanged?(): void;
   /** Synchronous host writes made in the legacy tombstone's journal-removal transaction. */
   recoverDeletedThread?(id: string): void;
 }
@@ -253,8 +255,16 @@ type InterruptionReason = "restart" | "shutdown" | "host-interrupted";
 type StopReason = RuntimeStop["reason"] | "operator";
 type CancelReason = InterruptionReason | StopReason | "turn-ended";
 
+export interface JobNotice {
+  id: string;
+  outcome: "succeeded" | "failed" | "cancelled";
+  result: JsonValue;
+  exitCode: number | null;
+  reason?: string;
+}
+
 type TurnEvent = { turnId: string } & (
-  | { type: "turn.started"; messageId: string; host?: true }
+  | { type: "turn.started"; messageId: string; host?: true; jobNoticesThrough?: number }
   | { type: "workspace.started"; operation: WorkspaceOperation }
   | { type: "workspace.finished"; failure?: string }
   | { type: "message.steered"; messageId: string }
@@ -369,6 +379,8 @@ export type JournalEntry =
   | { type: "thread.discarded"; branch: string }
   | { type: "agent.state"; agent: ThreadAgent }
   | { type: "thread.deleted" }
+  | { type: "thread.stopped" }
+  | { type: "job.notice"; notice: JobNotice }
   | { type: "message.sent"; messageId: string; message: ThreadMessage; steer?: true }
   | { type: "message.cancelled"; messageId: string; reason: InterruptionReason | "operator" }
   | CardEvent
@@ -378,7 +390,13 @@ export type JournalEntry =
 export type ThreadEvent = JournalEntry & { threadId: string; sequence: number; at: number };
 export type EventOf<Type extends ThreadEvent["type"]> = Extract<ThreadEvent, { type: Type }>;
 
-export type ThreadStatus = "Waiting on you" | "Working" | "Open" | "Settled" | "Can't be read";
+export type ThreadStatus =
+  | "Waiting on you"
+  | "Working"
+  | "Waiting on a job"
+  | "Open"
+  | "Settled"
+  | "Can't be read";
 
 export interface TimelineMessage {
   id: string;
@@ -419,6 +437,7 @@ export interface ThreadSummary {
   markedDone?: true;
   lastOutcome?: TurnOutcome;
   unread: boolean;
+  jobRunning?: true;
   /** The code was not copied, so its answers come from the sweep alone. */
   codeNotCopied?: true;
   /** How many of its agents run. */
