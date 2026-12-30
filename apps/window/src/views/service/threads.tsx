@@ -20,9 +20,9 @@ export const waitingThreads = (threads: TabProps["threads"], id: string): number
   threadsIn(threads, id, "Waiting on you");
 
 const SECTIONS = [
-  { id: "waiting", label: "To do", status: "Waiting on you", tone: "warn" },
-  { id: "moving", label: "Working", status: "Working", tone: "work" },
-  { id: "can-wait", label: "Open", status: "Open", tone: undefined },
+  { id: "waiting", label: "To do", statuses: ["Waiting on you"], tone: "warn" },
+  { id: "moving", label: "Working", statuses: ["Working", "Waiting on a job"], tone: "work" },
+  { id: "can-wait", label: "Open", statuses: ["Open"], tone: undefined },
 ] as const;
 
 const titleOf = ({ thread }: ThreadSummary) => thread.title ?? "Untitled thread";
@@ -88,7 +88,7 @@ function Threads({ id, snapshot, threads = null }: TabProps) {
     .sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
   const shown = SECTIONS.map((section) => ({
     ...section,
-    rows: mine.filter(({ status }) => status === section.status),
+    rows: mine.filter(({ status }) => section.statuses.some((word) => status === word)),
   })).filter(({ rows }) => rows.length > 0);
   return (
     <div className="service-overview service-threads">

@@ -130,6 +130,9 @@ it("moves one thread through its sections, pending only where it is Open and its
     ["To do", "Asking | Thread a | 1Waiting | warn"],
   ]);
   expect(await row("Working", 901)).toEqual([["Working", "Asking | Thread a | 1Working | work"]]);
+  expect(await row("Waiting on a job", 901)).toEqual([
+    ["Working", "Asking | Thread a | 1Waiting on a job | work"],
+  ]);
   expect(await row("Open", 901)).toEqual([["Open", "Asking | Thread a | 1pending"]]);
   expect(await row("Open", 72)).toEqual([["Open", "Asking | Thread a | 1Done"]]);
   expect(await row("Settled", 901)).toEqual([["Settled", "1 thread | Thread a"]]);
