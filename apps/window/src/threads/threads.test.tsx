@@ -2154,6 +2154,62 @@ it("draws a running job when the turn-end read failed and the thread's summary s
   }
 });
 
+it("draws a draft's running job while Fusion revises and the draft's spi step never finished", async () => {
+  const threadId = "fusion-revision-jobs";
+  host.addThread(threadId, { scope: "partition", landsIn: { target: "asking" } }, "Working", {
+    jobRunning: true,
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await act(async () => {
+      host.relist();
+      window.location.hash = `#thread/${threadId}`;
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+    });
+    const at = (time: number, sequence: number) => ({ threadId, at: time, sequence });
+    await act(async () =>
+      host.events(threadId, [
+        { ...at(100, 1), type: "thread.created", thread: { scope: "partition" } },
+        { ...at(100, 2), type: "message.sent", messageId: "m1", message: { prompt: "Status" } },
+        { ...at(101, 3), type: "turn.started", turnId: "u1", messageId: "m1" },
+        {
+          ...at(125, 4),
+          type: "tool.started",
+          turnId: "u1",
+          callId: "spi-draft",
+          name: "spi",
+          kind: "tool",
+          arguments: { argv: ["status", "--json"] },
+        },
+        { ...at(1800, 5), type: "assistant.thinking", turnId: "u1", phase: "revising" },
+      ]),
+    );
+    const reads = () =>
+      host
+        .sent("thread.jobs")
+        .filter(({ payload }) => "threadId" in payload && payload.threadId === threadId);
+    const job = {
+      threadId,
+      jobId: "draft-job",
+      argv: ["status", "--json"],
+      startedAt: 150,
+      elapsedMs: 2000,
+      state: "running",
+    };
+    for (let previous = -1; previous !== reads().length; ) {
+      previous = reads().length;
+      await act(async () =>
+        host.reply("thread.jobs", "thread.jobs.result", { threadId, jobs: [job] }),
+      );
+    }
+    expect(container.querySelector(".job-row .job-command")?.textContent).toBe("spi status --json");
+    expect(all(".job-row button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
+  } finally {
+    await act(async () => host.unavailable("Test completed"));
+    vi.useRealTimers();
+  }
+});
+
 it("keeps an early Stop across a reconnect that replays the held start", async () => {
   window.location.hash = "#service/partition";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));

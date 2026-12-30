@@ -905,7 +905,7 @@ it("draws an spi call that started a job as the job, and keeps a refused or unre
   expect(timelineRows(entries, new Set()).filter(({ kind }) => kind === "job")).toHaveLength(2);
 });
 
-it("draws a job the host lists that no call drew in the turn it started, but not a running call's", () => {
+it("draws a job the host lists that no call drew in the turn it started, beside a running call", () => {
   const timed = (time: number, body: ThreadWireEvent) => ({ ...body, at: time }) as ThreadWireEvent;
   const on = (turnId: string, body: Record<string, unknown>) => event(turnId, body);
   const job = (jobId: string, startedAt: number): JobSummary => ({
@@ -968,15 +968,15 @@ it("draws a job the host lists that no call drew in the turn it started, but not
         ? [`${entry.kind}:${entry.turnId}:${"jobId" in entry ? entry.jobId : ""}`]
         : [],
     );
-  expect(order(true)).toEqual(["turn:u1:", "job:u1:j1", "turn:u2:", "job:u2:j2", "turn:u3:"]);
-  expect(order(false)).toEqual([
-    "turn:u1:",
-    "job:u1:j1",
-    "turn:u2:",
-    "job:u2:j2",
-    "turn:u3:",
-    "job:u3:j3",
-  ]);
+  for (const third of [true, false])
+    expect(order(third)).toEqual([
+      "turn:u1:",
+      "job:u1:j1",
+      "turn:u2:",
+      "job:u2:j2",
+      "turn:u3:",
+      "job:u3:j3",
+    ]);
   const shown = ledgerJobs(threadEntries(journal(true), models).entries, threadId, listed);
   expect(timelineRows(shown, new Set()).find((row) => row.id === "job:j1")).toMatchObject({
     kind: "job",
@@ -986,7 +986,7 @@ it("draws a job the host lists that no call drew in the turn it started, but not
   });
 });
 
-it("places a job by when its turn started, and holds back only a job the running spi call could have started", () => {
+it("places a job by when its turn started, and draws one a running spi call may have started", () => {
   const timed = (time: number, body: ThreadWireEvent) => ({ ...body, at: time }) as ThreadWireEvent;
   const job = (jobId: string, startedAt: number): JobSummary => ({
     threadId,
@@ -1024,7 +1024,48 @@ it("places a job by when its turn started, and holds back only a job the running
         : [],
     );
   expect(order([job("j1", 150)])).toEqual(["turn:u1:", "job:u1:j1", "turn:u2:"]);
-  expect(order([job("j1", 150), job("j2", 220)])).toEqual(["turn:u1:", "job:u1:j1", "turn:u2:"]);
+  expect(order([job("j1", 150), job("j2", 220)])).toEqual([
+    "turn:u1:",
+    "job:u1:j1",
+    "turn:u2:",
+    "job:u2:j2",
+  ]);
+  expect(
+    ledgerJobs(entries, threadId, [job("j2", 220)]).filter(({ kind }) => kind === "call"),
+  ).toEqual([expect.objectContaining({ id: "s9", name: "spi", status: "running" })]);
+});
+
+it("hands a listed job's row to its step once the step's result carries the job's id", () => {
+  const listed: JobSummary[] = [
+    { threadId, jobId: "j1", argv: ["status"], startedAt: 2, elapsedMs: 1, state: "running" },
+  ];
+  const started = event("u1", {
+    type: "tool.started",
+    callId: "s1",
+    name: "spi",
+    kind: "tool",
+    arguments: { argv: ["status"] },
+  });
+  const finished = event("u1", {
+    type: "tool.finished",
+    callId: "s1",
+    outcome: "completed",
+    result: JSON.stringify({ jobId: "j1", state: "running" }),
+    resultBytes: 1,
+    durationMs: 1,
+  });
+  const rows = (journal: ThreadWireEvent[]) =>
+    timelineRows(ledgerJobs(threadEntries(journal, models).entries, threadId, listed), new Set())
+      .filter((row) => row.kind === "job" || row.id === "s1")
+      .map(({ kind, id }) => `${kind}:${id}`);
+  const opening = [
+    created,
+    sent("m1", { prompt: "Status" }),
+    event("u1", { type: "turn.started", messageId: "m1" }),
+    started,
+  ];
+  expect(rows(opening)).toEqual(["call:s1", "job:job:j1"]);
+  expect(rows([...opening, finished])).toEqual(["job:job:j1"]);
 });
 
 it("keys each job's row by its job, when two turns reuse a call id", () => {
