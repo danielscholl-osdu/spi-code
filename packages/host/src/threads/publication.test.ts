@@ -644,17 +644,24 @@ describe("publication destinations", () => {
     },
   );
 
-  it.each([
-    ["fork-main" as const, "direct" as const],
-    ["upstream" as const, "fork" as const],
-  ])("does not adopt a stranger's %s request for the same branch name", async (target, mode) => {
+  const sources = [
+    ["fork-main", "direct"],
+    ["upstream", "direct"],
+    ["upstream", "fork"],
+  ] as const;
+  const publishAs = async (
+    exec: ForgeExec,
+    git: PublicationGit,
+    thread: ThreadDefinition,
+    remote: string | null,
+    copilot = false,
+  ) => {
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
-    const exec = new ListedRequestExec(mode, "foreign");
-    const prepared = await preparePublication(exec, scope, landing(target), forgeCwd);
+    const prepared = await preparePublication(exec, scope, thread, forgeCwd);
     if (!prepared.ok) throw new Error("Expected ready");
-    const { git } = runner();
-    const result = await publishChanges(
+    const seen = await observePublication(exec, git, gitTarget(), prepared, BASE, forgeCwd);
+    const sent = await publishChanges(
       exec,
       git,
       gitTarget(),
@@ -662,78 +669,160 @@ describe("publication destinations", () => {
       undefined,
       BASE,
       HEAD,
+      remote,
+      prepared,
+      forgeCwd,
+      undefined,
+      undefined,
+      undefined,
+      copilot
+        ? { body: "Body", signal: new AbortController().signal, approve: async () => true }
+        : undefined,
+    );
+    return { seen, sent };
+  };
+
+  it.each(
+    sources.flatMap(([target, mode]) => [
+      [target, mode, "the changes bar", false] as const,
+      [target, mode, "Copilot", true] as const,
+    ]),
+  )(
+    "never pushes %s over %s access from %s onto a branch the thread did not push",
+    async (target, mode, _by, copilot) => {
+      const exec = forge(mode);
+      exec.open = 99;
+      const { git, calls } = runner({ remote: BASE });
+      const thread = landing(target, "spi/other-maintainer");
+      const { seen, sent } = await publishAs(exec, git, thread, BASE, copilot);
+      expect(calls.push).toEqual([]);
+      expect(sent).toEqual({
+        publication: {
+          outcome: "refused",
+          reason: expect.stringMatching(/^spi\/other-maintainer is already on .* no record of/u),
+        },
+      });
+      expect(seen).toMatchObject({ state: "unavailable" });
+      expect(seen).not.toHaveProperty("request");
+      expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
+    },
+  );
+
+  it.each(
+    sources
+      .filter(([target, mode]) => target === "fork-main" || mode === "fork")
+      .flatMap(([target, mode]) =>
+        (["own", "foreign", "foreign-own"] as const).map((from) => [target, mode, from] as const),
+      ),
+  )(
+    "sends nothing first to %s over %s access while a request (%s) is open from that name",
+    async (target, mode, from) => {
+      const { git, calls } = runner();
+      const exec = new ListedRequestExec(mode, from);
+      const { sent } = await publishAs(exec, git, landing(target), null);
+      expect(sent).toEqual({
+        publication: {
+          outcome: "refused",
+          reason: expect.stringMatching(/did not (?:open it|match)/u),
+        },
+      });
+      expect(calls.push).toEqual([]);
+      expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
+    },
+  );
+
+  it.each([
+    ["does not take a request opened during its first push", undefined, "not known"],
+    ["takes a request opened during a later push", BASE, "published"],
+  ] as const)("%s", async (_name, pushedHead, outcome) => {
+    const exec = forge("direct");
+    const { git, calls } = runner({ remote: pushedHead ?? null });
+    const push = git.push.bind(git);
+    git.push = async (...args) => {
+      exec.open = 99;
+      return push(...args);
+    };
+    const thread = { ...landing("fork-main"), ...(pushedHead ? { pushedHead } : {}) };
+    const { sent } = await publishAs(exec, git, thread, pushedHead ?? null);
+    expect(calls.push).toHaveLength(1);
+    expect(sent).toMatchObject({ publication: { outcome }, pushedHead: HEAD });
+    expect(sent.request?.requestNumber).toBe(pushedHead && 99);
+    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
+  });
+
+  it("creates its branch only where the remote still has none", async () => {
+    const real = await realBranch("spi/late", "README.md");
+    await real.write("mine.txt", "mine\n");
+    await real.run("add", "mine.txt");
+    const head = await real.commit("Mine");
+    const scope = new ScopeRegistry().lookup("partition");
+    if (!scope) throw new Error("Missing partition");
+    const exec = forge("direct");
+    const prepared = await preparePublication(
+      exec,
+      scope,
+      landing("fork-main", "spi/late"),
+      forgeCwd,
+    );
+    if (!prepared.ok) throw new Error("Expected ready");
+    const send = exec.sendCredential.bind(exec);
+    exec.sendCredential = async (host) => {
+      await real.run("push", "origin", `${real.baseHead}:refs/heads/spi/late`);
+      return send(host);
+    };
+    const sent = await publishChanges(
+      exec,
+      real.git,
+      real.target,
+      "thread-1",
+      undefined,
+      real.baseHead,
+      head,
       null,
       prepared,
       forgeCwd,
     );
-    expect(result.publication).toMatchObject({ outcome: "not known" });
-    expect(result).not.toHaveProperty("request");
-    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
+    expect(sent.publication.outcome).toBe("failed");
+    expect(sent).not.toHaveProperty("pushedHead");
+    expect(await real.git.remoteHead(real.target, "origin", "spi/late")).toEqual({
+      ok: true,
+      data: real.baseHead,
+    });
   });
 
   it.each([
-    ["fork-main" as const, "direct" as const],
-    ["upstream" as const, "fork" as const],
-  ])("adopts %s's own request from the branch lookup", async (target, mode) => {
-    const scope = new ScopeRegistry().lookup("partition");
-    if (!scope) throw new Error("Missing partition");
-    const exec = new ListedRequestExec(mode, "own");
-    const prepared = await preparePublication(exec, scope, landing(target), forgeCwd);
-    if (!prepared.ok) throw new Error("Expected ready");
-    const { git } = runner();
-    await expect(
-      publishChanges(
-        exec,
-        git,
-        gitTarget(),
-        "thread-1",
-        undefined,
-        BASE,
-        HEAD,
-        null,
-        prepared,
-        forgeCwd,
-      ),
-    ).resolves.toMatchObject({
-      publication: { outcome: "published", request: { requestNumber: 666 } },
-      request: { requestNumber: 666 },
-    });
-    const commands = await readFile(record, "utf8");
-    if (target === "fork-main")
+    ["own", 666],
+    ["foreign-own", 667],
+  ] as const)(
+    "reads the open request again after its own earlier push (%s)",
+    async (from, number) => {
+      for (const [target, mode] of [sources[0], sources[2]]) {
+        const { git } = runner({ remote: BASE });
+        const thread = { ...landing(target), pushedHead: BASE };
+        const exec = new ListedRequestExec(mode, from);
+        const { sent } = await publishAs(exec, git, thread, BASE);
+        expect(sent).toMatchObject({
+          publication: { outcome: "pushed", request: { requestNumber: number } },
+          request: { requestNumber: number },
+        });
+      }
+      const commands = await readFile(record, "utf8");
       expect(commands).toContain(
         '"--json","url,number,baseRefName,isCrossRepository,headRepositoryOwner,isDraft"',
       );
-    expect(commands).not.toMatch(CREATES_REQUEST);
-  });
+      expect(commands).not.toMatch(CREATES_REQUEST);
+    },
+  );
 
-  it.each([
-    ["fork-main" as const, "direct" as const],
-    ["upstream" as const, "fork" as const],
-  ])("skips a stranger and adopts %s's own request later in the lookup", async (target, mode) => {
+  it("does not count a push to the operator's fork as one to upstream", async () => {
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
-    const exec = new ListedRequestExec(mode, "foreign-own");
-    const prepared = await preparePublication(exec, scope, landing(target), forgeCwd);
-    if (!prepared.ok) throw new Error("Expected ready");
-    const { git } = runner();
-    await expect(
-      publishChanges(
-        exec,
-        git,
-        gitTarget(),
-        "thread-1",
-        undefined,
-        BASE,
-        HEAD,
-        null,
-        prepared,
-        forgeCwd,
-      ),
-    ).resolves.toMatchObject({
-      publication: { outcome: "published", request: { requestNumber: 667 } },
-      request: { requestNumber: 667 },
-    });
-    expect(await readFile(record, "utf8")).not.toMatch(CREATES_REQUEST);
+    const thread = { ...landing("upstream"), pushedHead: BASE };
+    const prepare = (mode: ForgeMode, to?: "operator-fork") =>
+      preparePublication(forge(mode), scope, thread, forgeCwd, to);
+    expect(await prepare("fork", "operator-fork")).toMatchObject({ previousHead: BASE });
+    expect(await prepare("direct")).toMatchObject({ previousHead: BASE });
+    expect(await prepare("direct", "operator-fork")).not.toHaveProperty("previousHead");
   });
 
   it("runs every forge command from the host-owned empty directory", async () => {
@@ -1151,7 +1240,12 @@ describe("publication gates", () => {
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
     const exec = forge("direct");
-    const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
+    const prepared = await preparePublication(
+      exec,
+      scope,
+      { ...landing("fork-main"), pushedHead: OBSERVED },
+      forgeCwd,
+    );
     if (!prepared.ok) throw new Error("Expected ready");
     const { git, calls } = runner({ remote: OBSERVED });
     await expect(
@@ -1369,7 +1463,12 @@ describe("publication gates", () => {
     const exec = forge("direct");
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
-    const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
+    const prepared = await preparePublication(
+      exec,
+      scope,
+      { ...landing("fork-main"), pushedHead: OBSERVED },
+      forgeCwd,
+    );
     if (!prepared.ok) throw new Error("Expected ready");
     const { git, calls } = runner({
       remote: OBSERVED,
@@ -1408,7 +1507,12 @@ describe("publication gates", () => {
     const exec = forge("direct");
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
-    const prepared = await preparePublication(exec, scope, landing("fork-main"), forgeCwd);
+    const prepared = await preparePublication(
+      exec,
+      scope,
+      { ...landing("fork-main"), pushedHead: OBSERVED },
+      forgeCwd,
+    );
     if (!prepared.ok) throw new Error("Expected ready");
     const { git, calls } = runner({
       remote: OBSERVED,
@@ -2085,7 +2189,7 @@ describe(".github/ push gate", () => {
         baseHead,
         renamedHead,
         renamedHead,
-        prepared,
+        { ...prepared, previousHead: renamedHead },
         forgeCwd,
       ),
     ).resolves.toMatchObject({
@@ -2250,7 +2354,11 @@ describe("The sign-in a send carries", () => {
   ) => {
     const scope = new ScopeRegistry().lookup("partition");
     if (!scope) throw new Error("Missing partition");
-    const prepared = await preparePublication(exec, scope, landing(target), forgeCwd);
+    const thread = {
+      ...landing(target),
+      ...(options.remote ? { pushedHead: options.remote } : {}),
+    };
+    const prepared = await preparePublication(exec, scope, thread, forgeCwd);
     if (!prepared.ok) throw new Error("Expected ready");
     writeFileSync(record, "");
     const { git, calls } = runner(options);
@@ -2289,7 +2397,7 @@ describe("The sign-in a send carries", () => {
       const { exec, calls, result, steps } = await publish(target, { status: " M src/app.ts\0" });
       expect(result.publication).toMatchObject({ outcome: "published" });
       // The list uses glab's stored sign-in and is left to finish, so the create finds it renewed.
-      expect(steps).toEqual([`sign-in ${host}`, "git commit", "git push", ...request]);
+      expect(steps).toEqual([request[0], `sign-in ${host}`, "git commit", "git push", ...request]);
       const [signIn] = exec.signIns;
       expect(signIn).toBeDefined();
       expect(calls.credentials).toEqual([signIn]);
@@ -2315,7 +2423,7 @@ describe("The sign-in a send carries", () => {
         },
       });
       expect(calls).toMatchObject({ commits: [], push: [] });
-      expect(steps).toHaveLength(1);
+      expect(steps).toHaveLength(2);
     },
   );
 

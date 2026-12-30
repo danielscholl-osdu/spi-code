@@ -288,10 +288,12 @@ export function openThreadHost(options: ThreadHostOptions) {
         workspaces ??= options.workspaces(git);
         const clone = workspaces.cloneOf(db, threadId);
         const held = async () => {
-          if (jobs.busy(threadId)) return "A job of this thread is still running.";
           if (!landing || !clone) return "The thread's recorded worktree is unavailable.";
           const found = await pushedUnrecorded(git, { clone }, landing);
-          return found === PUSHED ? pushed : found;
+          if (found === PUSHED || engine.read(threadId).thread.pushedHead) return pushed;
+          return (
+            found ?? (jobs.busy(threadId) ? "A job of this thread is still running." : undefined)
+          );
         };
         const result = await workspaces.land(
           db,
@@ -301,33 +303,30 @@ export function openThreadHost(options: ThreadHostOptions) {
           {
             signal,
             name: name ? chipRedactor.text(name) : title,
-            ...(landing ? { replaces: { landing, held } } : {}),
+            ...(landing ? { replaces: { landing, held, record } } : {}),
           },
         );
         if (!result.ok || result.landsIn.target === "asking") {
           const why = chipRedactor.text(result.ok ? "No branch was started." : result.error);
           throw new Error(
-            landing ? `${landing.branch} stays as it was, with nothing discarded. ${why}` : why,
+            landing
+              ? `The restart was refused, and this thread stays on ${landing.branch}. ${why}`
+              : why,
           );
         }
-        try {
-          record(result.landsIn);
-        } catch (error) {
-          await result.undo?.();
-          throw error;
-        }
+        if (!landing)
+          try {
+            record(result.landsIn);
+          } catch (error) {
+            await result.undo?.();
+            throw error;
+          }
         branched.add(turnId);
         options.onThreadsChanged?.();
-        const { branch } = result.landsIn;
-        if (!landing) return { branch, moves: true };
-        const kept = await result.removeReplaced?.();
         return {
-          branch,
+          branch: result.landsIn.branch,
           moves: true,
-          replaced: {
-            branch: landing.branch,
-            ...(kept ? { kept: chipRedactor.text(kept) } : {}),
-          },
+          ...(landing ? { left: { branch: landing.branch, worktree: landing.worktree } } : {}),
         };
       });
     /** Why a turn has no copy of its repository, by turn id. */
@@ -541,6 +540,12 @@ export function openThreadHost(options: ThreadHostOptions) {
       };
       return { git, target, base: landsIn.head };
     };
+    const pushedTo = (id: string) => {
+      const pushes = engine
+        .eventsSince(id, 0)
+        .flatMap((event) => (event.type === "thread.pushed" ? [event.remote] : []));
+      return pushes[pushes.length - 1];
+    };
     const identity = options.identity ?? (() => operatorIdentity(options.env));
     const publish = async (
       id: string,
@@ -571,6 +576,7 @@ export function openThreadHost(options: ThreadHostOptions) {
           scopeFor(id),
           summary.thread,
           forgeCwd,
+          pushedTo(id),
         );
         if (!prepared.ok)
           return {
@@ -684,6 +690,7 @@ export function openThreadHost(options: ThreadHostOptions) {
             scope,
             summary.thread,
             forgeCwd,
+            pushedTo(id),
           );
           if (!prepared.ok) return prepared.publication;
           const at = await worktreeOf(id);

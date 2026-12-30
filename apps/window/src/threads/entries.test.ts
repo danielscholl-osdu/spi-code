@@ -1191,7 +1191,7 @@ it("keeps the branch Copilot started in sight after its turn folds, in place of 
   );
 });
 
-it("says which branch a restart replaced, and forgets one that was discarded", () => {
+it("says where a restart left the branch before it, and forgets one that was discarded", () => {
   const rests = (events: ThreadWireEvent[]) =>
     threadEntries(events, models).entries.flatMap((entry) =>
       entry.kind === "receipt" && entry.branch ? [entry.branch.rest] : [],
@@ -1199,7 +1199,7 @@ it("says which branch a restart replaced, and forgets one that was discarded", (
   const first = [...work(), landed("spi/one", "fork-main")];
   expect(rests([...first, landed("spi/two", "upstream")])).toEqual([
     "from the fork's main, for a pull request into it",
-    "from upstream's default branch, for a merge request there, in place of spi/one",
+    "from upstream's default branch, for a merge request there. spi/one was left in /w/spi/one",
   ]);
   const discarded = event("u1", { type: "thread.discarded", branch: "spi/one" });
   expect(rests([...first, discarded, landed("spi/two", "fork-integration")])).toEqual([

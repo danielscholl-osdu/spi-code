@@ -55,8 +55,6 @@ export type LandingResult =
       readonly landsIn: ThreadLanding;
       /** Takes back what this landing made, for a caller that could not record it. */
       readonly undo?: () => Promise<void>;
-      /** Removes the branch this one replaced, once recorded, or says why it was kept. */
-      readonly removeReplaced?: () => Promise<string | undefined>;
     }
   | { readonly ok: false; readonly error: string };
 
@@ -87,14 +85,16 @@ interface BranchStart {
 interface LandOptions extends PrepareOptions {
   /** Words the branch is named from; the thread's id names it when they give no free name. */
   readonly name?: string | undefined;
-  /** The thread's branch this start takes the place of. It is refused while that branch holds work. */
+  /** The thread's branch this start takes the place of. That one stays on disk, and nothing here removes it. */
   readonly replaces?: ReplacedBranch;
 }
 
 interface ReplacedBranch {
   readonly landing: Exclude<ThreadLanding, { target: "asking" } | { target: "request" }>;
-  /** What else keeps the branch: a push, or a command at work in it. */
+  /** What else keeps the thread on the branch: a push, or a command at work in it. */
   readonly held: () => Promise<string | undefined>;
+  /** Moves the thread to the new branch, right after the last read of `held`; it may refuse. */
+  readonly record: (landsIn: ThreadLanding) => void;
 }
 
 /** A branch name's words: lower case, at most 40 characters, cut between words. */
@@ -201,6 +201,8 @@ const worktreeTarget = ({ clonePath, worktreeId, path }: StoredWorktree): Worktr
 
 const askingRef = "refs/spi/asking";
 const upstreamRef = "refs/spi/upstream";
+/** The remote a push through the operator's own GitLab fork adds to the clone. */
+const OPERATOR_REMOTE = "operator";
 
 /** Keeps one shared, read-only checkout per repository. Writes are for host preparation only. */
 export class ScopeWorkspaces {
@@ -388,15 +390,15 @@ export class ScopeWorkspaces {
       const { branch, made } =
         request.target === "request"
           ? await this.requestBranch(db, repository, request.branch, start)
-          : await this.newBranch(db, repository, threadId, options.name, start);
+          : await this.newBranch(db, repository, threadId, options.name, request.target, start);
       let added = false;
       const undo = () => this.undoStart(db, target, { branch, commit, made, added });
-      let head: string;
+      let landsIn: ThreadLanding;
       try {
         throwIfStopped(options.signal);
         check(await this.git.addBranchWorktree(clone, target.worktree.id, branch));
         added = true;
-        head = check(await this.git.head(target, options)).trim();
+        const head = check(await this.git.head(target, options)).trim();
         // The last stop that counts: once the row is written, the landing is returned.
         throwIfStopped(options.signal);
         const row = {
@@ -407,8 +409,30 @@ export class ScopeWorkspaces {
           head,
           target: request.target,
         };
-        if (old) this.moveRow(db, threadId, old.branch, row);
-        else
+        const landed = { branch, baseRef, worktree: target.worktree.cwd, head };
+        landsIn =
+          request.target === "request"
+            ? {
+                ...landed,
+                target: request.target,
+                forge: request.forge,
+                repository: request.repository,
+                requestNumber: request.requestNumber,
+                sourceBranch: request.branch,
+              }
+            : { ...landed, target: request.target };
+        if (old) {
+          const why = await replaces.held();
+          if (why) throw new Error(why);
+          this.moveRow(db, threadId, old.branch, row);
+          try {
+            replaces.record(landsIn);
+          } catch (error) {
+            const { head, target } = replaces.landing;
+            this.moveRow(db, threadId, branch, { ...old, head, target });
+            throw error;
+          }
+        } else
           db.prepare(
             `INSERT INTO thread_workspaces
              (thread_id, repository, clone_path, path, worktree_id, branch, base_ref, head_sha, target, source_repository, source_branch, created_at)
@@ -428,41 +452,25 @@ export class ScopeWorkspaces {
             Date.now(),
           );
       } catch (error) {
+        const why = this.databaseError(db, repository, branch, error);
+        if (old) {
+          const unused = added ? ` ${branch} was left unused at ${target.worktree.cwd}.` : "";
+          return { ok: false, error: `${why}${unused}` };
+        }
         await undo();
-        return { ok: false, error: this.databaseError(db, repository, branch, error) };
+        return { ok: false, error: why };
       }
-      const landed = { branch, baseRef, worktree: target.worktree.cwd, head };
       return {
         ok: true,
-        landsIn:
-          request.target === "request"
-            ? {
-                ...landed,
-                target: request.target,
-                forge: request.forge,
-                repository: request.repository,
-                requestNumber: request.requestNumber,
-                sourceBranch: request.branch,
-              }
-            : { ...landed, target: request.target },
-        undo: async () => {
-          if (old)
-            this.moveRow(db, threadId, branch, {
-              ...old,
-              head: replaces.landing.head,
-              target: replaces.landing.target,
-            });
-          else db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
-          await this.inTurn(scope, undefined, undo);
-        },
+        landsIn,
         ...(old
-          ? {
-              removeReplaced: () =>
-                this.inTurn(scope, undefined, () => this.removeReplaced(old, replaces)).catch(
-                  failure,
-                ),
-            }
-          : {}),
+          ? {}
+          : {
+              undo: async () => {
+                db.prepare("DELETE FROM thread_workspaces WHERE thread_id = ?").run(threadId);
+                await this.inTurn(scope, undefined, undo);
+              },
+            }),
       };
     });
   }
@@ -512,19 +520,6 @@ export class ScopeWorkspaces {
     return held();
   }
 
-  /** Git refuses to remove a worktree changed since the check, or a branch that moved. */
-  private async removeReplaced(
-    old: StoredWorktree,
-    replaces: ReplacedBranch,
-  ): Promise<string | undefined> {
-    const kept = await this.whyKept(old, replaces);
-    if (kept) return kept;
-    const removed = await this.git.rollbackWorktree(worktreeTarget(old), false);
-    if (!removed.ok) return failure(removed.error);
-    const dropped = await this.git.deleteBranch(old.clonePath, old.branch, replaces.landing.head);
-    return dropped.ok ? undefined : failure(dropped.error);
-  }
-
   /** A worktree nothing holds: no row, no folder and no entry in Git. */
   private async freeWorktree(
     db: DatabaseSync,
@@ -550,17 +545,33 @@ export class ScopeWorkspaces {
     return !!db.prepare("SELECT 1 FROM thread_workspaces WHERE path = ?").get(path);
   }
 
-  /** Creates the branch under the first name no thread, worktree or ref holds, here or on origin. */
+  /**
+   * Creates the branch under the first name no thread, worktree or ref holds: here, on origin, or
+   * for upstream on either remote its push may go to.
+   */
   private async newBranch(
     db: DatabaseSync,
     repository: string,
     threadId: string,
     name: string | undefined,
+    target: Exclude<LandingRequest["target"], "asking" | "request">,
     { clone, commit, recorded, signal }: BranchStart,
   ): Promise<{ branch: string; made: true }> {
     const slug = branchSlug(name);
     const own = `spi/${threadId}`;
     const named = slug ? [`spi/${slug}`, `spi/${slug}-${threadId.slice(0, 6)}`] : [];
+    const remotes = target === "upstream" ? ["origin", "upstream"] : ["origin"];
+    // Only a push adds the operator's own GitLab fork, and nothing here fetches it.
+    const operator =
+      target === "upstream" && (await this.git.remoteUrl({ clone }, OPERATOR_REMOTE)).ok;
+    const free = async (branch: string) => {
+      for (const remote of remotes)
+        if (!noSuchRef(await this.git.resolveRef({ clone }, `refs/remotes/${remote}/${branch}`)))
+          return false;
+      return (
+        !operator || check(await this.git.remoteHead({ clone }, OPERATOR_REMOTE, branch)) === null
+      );
+    };
     let error = "No branch name is free.";
     for (const branch of [...named, own, `${own}-${randomUUID().slice(0, 8)}`]) {
       throwIfStopped(signal);
@@ -568,8 +579,7 @@ export class ScopeWorkspaces {
         .prepare("SELECT 1 FROM thread_workspaces WHERE repository = ? AND branch = ?")
         .get(repository, branch);
       if (held || recorded.some((worktree) => worktree.branch === branch)) continue;
-      const published = await this.git.resolveRef({ clone }, `refs/remotes/origin/${branch}`);
-      if (!noSuchRef(published)) continue;
+      if (!(await free(branch))) continue;
       throwIfStopped(signal);
       const created = await this.git.createBranch(clone, branch, commit);
       if (created.ok) return { branch, made: true };

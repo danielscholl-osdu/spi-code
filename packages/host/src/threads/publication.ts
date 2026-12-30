@@ -3,7 +3,7 @@
 
 import type { Message } from "@spi-code/contracts";
 import type { Exec, ExecResult } from "@spi-code/core";
-import type { ThreadDefinition, ThreadLanding, ThreadRequest } from "@spi-code/threads";
+import type { ThreadDefinition, ThreadLanding, ThreadPush, ThreadRequest } from "@spi-code/threads";
 import type { SendExec } from "../exec/send-credential.js";
 import type { CommitIdentity, GitTarget, PrivilegedGit, WorktreeTarget } from "../scopes/git.js";
 import type { RepositoryScope, Scope } from "../scopes/registry.js";
@@ -419,6 +419,8 @@ export async function preparePublication(
   scope: Scope,
   thread: Readonly<ThreadDefinition>,
   forgeCwd?: string,
+  /** The remote the journal names for the thread's last push. */
+  pushedTo?: ThreadPush["remote"],
 ): Promise<PreparedPublication> {
   const landing = thread.landsIn;
   if (!landing || landing.target === "asking")
@@ -520,6 +522,8 @@ export async function preparePublication(
   if (!upstream.ok) return upstream;
   if (protectedBranch(landing.branch, upstream.base))
     return unavailable(`Refusing to push protected branch ${landing.branch}.`);
+  // Access can change after a push to the operator's fork, and upstream may hold the name too.
+  const pushedHere = pushedTo !== "operator-fork" || upstream.publication.remote === "operator";
   return {
     ...upstream,
     publication: {
@@ -528,10 +532,17 @@ export async function preparePublication(
       opens: thread.request ? "none" : upstream.publication.opens,
       ...(thread.request ? { request: thread.request } : {}),
     },
-    ...(thread.pushedHead ? { previousHead: thread.pushedHead } : {}),
+    ...(thread.pushedHead && pushedHere ? { previousHead: thread.pushedHead } : {}),
     ...(thread.request ? { request: thread.request } : {}),
   };
 }
+
+/** A branch on the remote that neither the journal nor the thread's own request accounts for. */
+const taken = ({ publication, sourceRepository }: Prepared) =>
+  `${publication.branch} is already on ${sourceRepository}, and this thread has no record of pushing it. Nothing was sent. Publish this work from a new thread.`;
+
+const notOurs = ({ creates, publication }: Prepared, { requestNumber }: ThreadRequest) =>
+  `${nameOf(creates, requestNumber)} is already open from ${publication.branch}, and this thread did not open it.`;
 
 function parsedRequest(
   text: string,
@@ -721,11 +732,13 @@ export async function observePublication(
       state: "not read",
       reason: `The remote branch was not read. ${resultError(observed, "Git failed.")}`,
     };
-  const onRemote = observed.data !== null || recorded.previousHead !== undefined;
-  const asked = onRemote
-    ? await withOpenRequest(exec, recorded, forgeCwd)
-    : { ok: true as const, prepared: recorded };
   const { previousHead } = recorded;
+  if (previousHead === undefined && observed.data !== null)
+    return { state: "unavailable", reason: taken(recorded), base: recorded.base };
+  const asked =
+    previousHead === undefined
+      ? { ok: true as const, prepared: recorded }
+      : await withOpenRequest(exec, recorded, forgeCwd);
   const older =
     observed.data && previousHead && observed.data !== previousHead
       ? await git.isAncestor(target, observed.data, previousHead)
@@ -903,19 +916,22 @@ export async function publishChanges(
       },
     };
   }
-  if (prepared.previousHead ?? observed.data) {
-    const asked = await withOpenRequest(exec, prepared, forgeCwd);
-    if (!asked.ok) return { publication: { outcome: "refused", reason: asked.reason } };
-    prepared = asked.prepared;
-    publication = prepared.publication;
-    if (updates !== undefined && prepared.request?.requestNumber !== updates)
-      return {
-        publication: {
-          outcome: "refused",
-          reason: `${nameOf(prepared.creates, updates)} is no longer open from ${publication.branch} into ${prepared.base}.`,
-        },
-      };
-  }
+  const first = prepared.previousHead === undefined;
+  if (first && observed.data !== null)
+    return { publication: { outcome: "refused", reason: taken(prepared) } };
+  const asked = await withOpenRequest(exec, prepared, forgeCwd);
+  if (!asked.ok) return { publication: { outcome: "refused", reason: asked.reason } };
+  prepared = asked.prepared;
+  publication = prepared.publication;
+  if (first && prepared.request)
+    return { publication: { outcome: "refused", reason: notOurs(prepared, prepared.request) } };
+  if (updates !== undefined && prepared.request?.requestNumber !== updates)
+    return {
+      publication: {
+        outcome: "refused",
+        reason: `${nameOf(prepared.creates, updates)} is no longer open from ${publication.branch} into ${prepared.base}.`,
+      },
+    };
   const rangeBase = observed.data ?? baseHead;
   if (!sha(rangeBase))
     return {
@@ -1047,6 +1063,15 @@ export async function publishChanges(
       publication: {
         outcome: "not known",
         reason: existing.reason,
+        pushed: true,
+      },
+      pushedHead: head,
+    };
+  if (existing.request && first)
+    return {
+      publication: {
+        outcome: "not known",
+        reason: notOurs(prepared, existing.request),
         pushed: true,
       },
       pushedHead: head,

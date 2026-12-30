@@ -4770,7 +4770,7 @@ describe("a thread that starts its branch from Asking", () => {
           outcome: "refused",
           reason: expect.stringContaining(cause),
         });
-        expect(calls).toEqual([]);
+        expect(calls.filter(([, , action]) => action !== "list")).toEqual([]);
         await active.finish();
       } finally {
         await host.stop();
@@ -4961,12 +4961,10 @@ describe("a thread that starts its branch from Asking", () => {
     const text = (data: string) => async () => ({ ok: true as const, data, exitCode: 0 });
     const git = PrivilegedGit.prototype;
     const push = vi.spyOn(git, "push").mockResolvedValue({ ok: true, data: "" });
+    const remoteHead = vi.spyOn(git, "remoteHead").mockResolvedValue({ ok: true, data: null });
     spies.push(
       push,
-      vi
-        .spyOn(git, "remoteHead")
-        .mockResolvedValue({ ok: true, data: null })
-        .mockResolvedValueOnce({ ok: true, data: head }),
+      remoteHead,
       vi.spyOn(git, "statusAll").mockImplementation(text("")),
       vi.spyOn(git, "numstat").mockImplementation(text("")),
       vi.spyOn(git, "ahead").mockImplementation(text("1\n")),
@@ -5011,16 +5009,29 @@ describe("a thread that starts its branch from Asking", () => {
     host.engine.land(id, { ...landed(), target: "upstream" });
     const project = expect.stringMatching(/^glab api projects\/\S+$/u);
     expect(await host.publication(id)).toMatchObject({ state: "ready", remote: "upstream" });
-    expect(calls).toEqual([project, "glab mr list"]);
+    expect(calls).toEqual([project]);
     calls.length = 0;
     expect(await host.publish(id, head, null, undefined, "Retry the port")).toMatchObject({
       outcome: "failed",
       pushed: true,
     });
-    expect(calls).toEqual([project, "glab auth git-credential", "glab mr list", "glab mr create"]);
+    expect(calls).toEqual([
+      project,
+      "glab mr list",
+      "glab auth git-credential",
+      "glab mr list",
+      "glab mr create",
+    ]);
     expect(push.mock.calls[0]?.[2]?.credential?.gitEnv()).toEqual({
       SPI_CODE_PUSH_USER: "oauth2",
       SPI_CODE_PUSH_TOKEN: "made-up-stored-token",
+    });
+    remoteHead.mockResolvedValue({ ok: true, data: head });
+    expect(await host.publication(id)).toMatchObject({ state: "ready", observedHead: head });
+    host.engine.publish(id, { head, branch: landed().branch, remote: "operator-fork" });
+    expect(await host.publication(id)).toMatchObject({
+      state: "unavailable",
+      reason: expect.stringContaining("no record of pushing it"),
     });
     await host.stop();
   });

@@ -187,7 +187,7 @@ function branchReceipt(
   event: Extract<ThreadWireEvent, { type: "thread.landed" }>,
   scope: string | undefined,
   turnId: string | undefined,
-  replaced: string | undefined,
+  left: ReturnType<typeof branchOf>,
 ): Receipt | undefined {
   const landing = branchOf(event.landsIn);
   if (!landing) return undefined;
@@ -204,7 +204,10 @@ function branchReceipt(
     ...(turnId ? { turnId } : {}),
     tone: "quiet",
     text: `${turnId ? "Copilot" : "You"} started`,
-    branch: { name: landing.branch, rest: replaced ? `${start}, in place of ${replaced}` : start },
+    branch: {
+      name: landing.branch,
+      rest: left ? `${start}. ${left.branch} was left in ${left.worktree}` : start,
+    },
     at: event.at,
   };
 }
@@ -266,7 +269,7 @@ export function threadEntries(
   let last: ThreadWireEvent["type"] | undefined;
   let fusionProgress: string | undefined;
   let notCopied: Notice | undefined;
-  let branch: string | undefined;
+  let branch: ReturnType<typeof branchOf>;
   const open = new Map<string, string>();
   const held = new Set<string>();
   const files = new Set<string>();
@@ -346,7 +349,7 @@ export function threadEntries(
       }
       case "thread.landed": {
         const started = branchReceipt(event, scope, running ? turn?.turnId : undefined, branch);
-        branch = branchOf(event.landsIn)?.branch;
+        branch = branchOf(event.landsIn);
         if (!started) break;
         const call = [...calls.values()].find(
           ({ name, status }) => name === "start_branch" && status === "running",

@@ -28,8 +28,8 @@ export interface StartedBranch {
   readonly moves: boolean;
   /** The thread was on this base already, so nothing changed. */
   readonly already?: true;
-  /** The branch this one took the place of, and why it was kept if it was not removed. */
-  readonly replaced?: { readonly branch: string; readonly kept?: string };
+  /** The branch this one took the place of, still in its worktree. */
+  readonly left?: { readonly branch: string; readonly worktree: string };
 }
 
 export type StartBranch = (
@@ -42,7 +42,7 @@ export const CONTINUE_ON_BRANCH =
   "The branch is started and this thread now works in its worktree. Continue the operator's request there.";
 
 const DESCRIPTION =
-  "Starts this thread's branch in its own worktree. Before the first push, another base starts it again, unless the branch holds any change.";
+  "Starts this thread's branch in its own worktree. Before the first push, another base starts it again in a new worktree, unless the branch holds a change. Nothing is removed.";
 
 const baseMeans = (bases: readonly BranchBase[]) =>
   [
@@ -55,17 +55,11 @@ const baseMeans = (bases: readonly BranchBase[]) =>
       : []),
   ].join(" ");
 
-function told({ branch, moves, already, replaced }: StartedBranch) {
+function told({ branch, moves, already, left }: StartedBranch) {
   return {
     started: branch,
     ...(already ? { note: "This thread was already on that base. Nothing changed." } : {}),
-    ...(replaced
-      ? {
-          replaced: replaced.kept
-            ? `${replaced.branch} was left behind with its worktree. ${replaced.kept}`
-            : `${replaced.branch} held no changes and was removed with its worktree.`,
-        }
-      : {}),
+    ...(left ? { left: `${left.branch} was left as it was in ${left.worktree}.` } : {}),
     next: moves
       ? "End your turn now. SPI Code continues you in the worktree."
       : "You are in its worktree. Go on here.",

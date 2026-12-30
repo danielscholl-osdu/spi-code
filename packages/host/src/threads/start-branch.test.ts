@@ -3,9 +3,20 @@
 
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
-import { appendFile, cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  appendFile,
+  copyFile,
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
@@ -200,6 +211,8 @@ const allBranches = async () =>
         "\n",
       )
     : [];
+const leftAt = ({ branch, worktree }: { branch: string; worktree: string }) =>
+  `${branch} was left as it was in ${worktree}.`;
 /** The branches this test's thread left in the clone the threads share. */
 const branches = async () =>
   (await allBranches()).filter((branch) => !known.has(branch) && branch !== "main");
@@ -311,12 +324,10 @@ describe("start_branch over a real repository", () => {
       baseRef: "refs/remotes/origin/fork_integration",
       head: await remote("fork_integration"),
     });
-    expect(said.replaced).toBe(
-      `${before.branch} held no changes and was removed with its worktree.`,
-    );
+    expect(said).toMatchObject({ started: after.branch, left: leftAt(before) });
     expect(folders).toEqual([before.worktree, after.worktree]);
-    expect(existsSync(before.worktree)).toBe(false);
-    expect(await branches()).toEqual([after.branch]);
+    expect(existsSync(before.worktree)).toBe(true);
+    expect((await branches()).sort()).toEqual([before.branch, after.branch].sort());
     expect(await host.publication(id)).toMatchObject({
       state: "ready",
       branch: after.branch,
@@ -338,7 +349,9 @@ describe("start_branch over a real repository", () => {
     expect(target).toBe("fork-integration");
     expect(folders).toHaveLength(4);
     expect(folders.at(-1)).toBe(worktree);
-    expect(await branches()).toEqual([branch]);
+    expect(folders.slice(1).every((folder) => folder && existsSync(folder))).toBe(true);
+    expect(await branches()).toHaveLength(3);
+    expect(await branches()).toContain(branch);
   });
 
   it("changes nothing when the thread is on that base already, or two calls run at once", async () => {
@@ -477,23 +490,177 @@ describe("start_branch over a real repository", () => {
     expect(landing(id)).toEqual(before);
   });
 
-  it("leaves the old worktree behind, and says so, when an edit lands in it meanwhile", async () => {
-    const { id, before } = await started();
+  type Landing = ReturnType<typeof landing>;
+  /** Everything a restart could lose: each file, the index with its flags, HEAD and the branch. */
+  const everything = async ({ worktree, branch }: Landing) => {
+    const own = await fixtureGit(worktree, "rev-parse", "--absolute-git-dir");
+    const files: Record<string, string> = {};
+    for (const entry of await readdir(worktree, { recursive: true, withFileTypes: true })) {
+      const path = join(entry.parentPath, entry.name);
+      files[path] = entry.isFile() ? await readFile(path, "base64") : "";
+    }
+    return {
+      files,
+      index: await fixtureGit(worktree, "ls-files", "-v", "--stage"),
+      head: await readFile(join(own, "HEAD"), "utf8"),
+      merge: existsSync(join(own, "MERGE_HEAD")),
+      commit: await fixtureGit(worktree, "rev-parse", "HEAD"),
+      branch: await fixtureGit(clone(), "rev-parse", `refs/heads/${branch}`),
+    };
+  };
+  const flagged = (flag: string) => async (at: Landing) => {
+    await fixtureGit(at.worktree, "update-index", flag, "app.txt");
+    await appendFile(join(at.worktree, "app.txt"), "important\n");
+  };
+  const pushOld = ({ worktree, branch }: Landing) =>
+    fixtureGit(worktree, "push", join(root, "github.git"), `${branch}:refs/heads/${branch}`);
+  /** Runs once the last remote read before the thread moves has its answer. */
+  const afterLastRead = (work: () => Promise<unknown>) => {
+    const read = git.remoteHead.bind(git);
+    let reads = 0;
+    vi.spyOn(git, "remoteHead").mockImplementation(async (...args) => {
+      const answer = await read(...args);
+      if (++reads === 2) await work();
+      return answer;
+    });
+    return () => reads;
+  };
+  const whileAdding = (work: () => Promise<unknown>) => {
     const add = git.addBranchWorktree.bind(git);
     vi.spyOn(git, "addBranchWorktree").mockImplementation(async (...args) => {
-      await appendFile(join(before.worktree, "app.txt"), "late\n");
+      await work();
       return add(...args);
     });
+  };
+
+  it.each<[string, (at: Landing) => Promise<unknown>]>([
+    ["an edit Git was told to assume away", flagged("--assume-unchanged")],
+    ["an edit in a file kept out of the worktree", flagged("--skip-worktree")],
+    ["an empty folder", ({ worktree }) => mkdir(join(worktree, "notes"))],
+    [
+      "a merge under way",
+      async ({ worktree }) => {
+        const tree = await fixtureGit(worktree, "rev-parse", "HEAD^{tree}");
+        const other = await fixtureGit(worktree, "commit-tree", tree, "-p", "HEAD", "-m", "Other");
+        await fixtureGit(worktree, "merge", "--no-commit", "--no-ff", other);
+      },
+    ],
+  ])("keeps %s through a restart", async (_name, make) => {
+    const { id, before } = await started();
+    await make(before);
+    const was = await everything(before);
+    let said: Record<string, unknown> = {};
+    await send(id, async ({ start }) => {
+      said = await start({ base: "fork_integration" });
+    });
+    expect(await everything(before)).toEqual(was);
+    expect(said).toMatchObject({ started: landing(id).branch, left: leftAt(before) });
+    expect(landing(id).target).toBe("fork-integration");
+  });
+
+  it.each<[string, (at: Landing) => Promise<unknown>]>([
+    [
+      "an ignored file",
+      async ({ worktree }) => {
+        await mkdir(join(worktree, "target"));
+        await writeFile(join(worktree, "target", "app.jar"), "built\n");
+      },
+    ],
+    [
+      "a commit on a detached HEAD",
+      async ({ worktree }) => {
+        await fixtureGit(worktree, "checkout", "--detach");
+        await fixtureGit(worktree, "commit", "--allow-empty", "-m", "Work");
+      },
+    ],
+    ["a push", pushOld],
+  ])("keeps %s made after the last remote read", async (_name, make) => {
+    const { id, before } = await started();
+    let was: unknown;
+    const reads = afterLastRead(async () => {
+      await make(before);
+      was = await everything(before);
+    });
+    await send(id, ({ start }) => start({ base: "fork_integration" }));
+    expect(reads()).toBe(2);
+    expect(await everything(before)).toEqual(was);
+    expect(landing(id).target).toBe("fork-integration");
+  });
+
+  it("keeps the branch another thread's worktree has checked out", async () => {
+    const { id, before } = await started();
+    const other = await started();
+    await fixtureGit(before.worktree, "checkout", "--detach");
+    await fixtureGit(other.before.worktree, "checkout", before.branch);
+    await appendFile(join(other.before.worktree, "app.txt"), "theirs\n");
+    const was = await Promise.all([everything(before), everything(other.before)]);
+    await send(id, ({ start }) => start({ base: "fork_integration" }));
+    expect(landing(id).target).toBe("fork-integration");
+    expect(await Promise.all([everything(before), everything(other.before)])).toEqual(was);
+  });
+
+  it("refuses the restart when the old branch is pushed during it", async () => {
+    const { id, before } = await started();
+    whileAdding(() => pushOld(before));
+    const was = await everything(before);
+    let said: Record<string, unknown> = {};
+    await send(id, async ({ start }) => {
+      said = await start({ base: "fork_integration" });
+    });
+    expect(landing(id)).toEqual(before);
+    expect(said).toMatchObject({
+      resultType: "failure",
+      textResultForLlm: expect.stringMatching(
+        /The restart was refused, .* another destination is a new thread.* was left unused at /u,
+      ),
+    });
+    expect(await everything(before)).toEqual(was);
+    expect(await host.changes(id)).toMatchObject({ state: "read", files: [] });
+    folders = [];
+    await send(id);
+    expect(folders).toEqual([before.worktree]);
+  });
+
+  it("leaves an edit made during the restart where it was", async () => {
+    const { id, before } = await started();
+    whileAdding(() => appendFile(join(before.worktree, "app.txt"), "late\n"));
     let said: Record<string, unknown> = {};
     await send(id, async ({ start }) => {
       said = await start({ base: "upstream" });
     });
     expect(landing(id).target).toBe("upstream");
-    expect(said.replaced).toBe(
-      `${before.branch} was left behind with its worktree. ${before.branch} holds a change: app.txt.`,
-    );
+    expect(said).toMatchObject({ started: landing(id).branch, left: leftAt(before) });
     expect(await readFile(join(before.worktree, "app.txt"), "utf8")).toBe("main\nlate\n");
     expect(await branches()).toContain(before.branch);
+  });
+
+  it("takes no name the remote it publishes to already has", async () => {
+    const take = (bare: string, branch: string) =>
+      fixtureGit(join(root, bare), "update-ref", `refs/heads/${branch}`, "refs/heads/main");
+    const named = async (base: string, name: string) => {
+      const id = create();
+      await send(id, ({ start }) => start({ base, name }));
+      return landing(id).branch;
+    };
+    await take("gitlab.git", "spi/other-maintainer");
+    expect(await named("upstream", "other maintainer")).toMatch(
+      /^spi\/other-maintainer-[0-9a-f]{6}$/u,
+    );
+    expect(await named("main", "other maintainer")).toBe("spi/other-maintainer");
+
+    await cp(join(template, "gitlab.git"), join(root, "operator.git"), { recursive: true });
+    await take("operator.git", "spi/shared-label");
+    const config = () => copyFile(join(clone(), ".git", "config"), trusted);
+    const trusted = join(dirname(clone()), "clone.config");
+    const url = pathToFileURL(join(root, "operator.git")).href;
+    await fixtureGit(clone(), "remote", "add", "operator", url);
+    await config();
+    try {
+      expect(await named("upstream", "shared label")).toMatch(/^spi\/shared-label-[0-9a-f]{6}$/u);
+    } finally {
+      await fixtureGit(clone(), "remote", "remove", "operator");
+      await config();
+    }
   });
 
   it("keeps the thread on its branch when the turn is stopped before the new one is recorded", async () => {
@@ -512,6 +679,6 @@ describe("start_branch over a real repository", () => {
     expect(landing(id)).toEqual(before);
     expect(existsSync(before.worktree)).toBe(true);
     expect(await host.changes(id)).toMatchObject({ state: "read", files: [] });
-    await vi.waitFor(async () => expect(await branches()).toEqual([before.branch]));
+    expect(await branches()).toHaveLength(2);
   });
 });
