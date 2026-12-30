@@ -1953,14 +1953,10 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
     state: "running",
   };
   await list([running]);
-  const row = container.querySelector(".job-row");
-  expect(row?.querySelector(".job-command")?.textContent).toBe("spi reconcile --all");
-  expect(row?.querySelector(".job-state")?.textContent).toBe("Running");
-  const buttons = () =>
-    [...(container.querySelector(".job-row")?.querySelectorAll("button") ?? [])].map(
-      (b) => b.textContent,
-    );
-  expect(buttons()).toEqual(["Stop", "Log"]);
+  const words = () => container.querySelector(".job-row .job-words")?.textContent;
+  const block = () => all(".now-block button").map((button) => button.textContent);
+  expect(words()).toMatch(/^Running spi reconcile --all · /u);
+  expect(block()).toEqual(["Stop", "Log"]);
 
   host.addThread(
     "jobs",
@@ -1978,10 +1974,10 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
   });
   await list([running]);
   expect(container.querySelector('#app-sidebar [data-thread-row="jobs"]')?.textContent).toContain(
-    "Waiting on a job",
+    "Running spi reconcile --all",
   );
-  expect(container.querySelector(".job-row .job-state")?.textContent).toBe("Running");
-  expect(buttons()).toEqual(["Stop", "Log"]);
+  expect(words()).toMatch(/^Running /u);
+  expect(block()).toEqual(["Stop", "Log"]);
 
   const woken = reads().length;
   await act(async () =>
@@ -2008,8 +2004,9 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
       exitCode: 0,
     },
   ]);
-  expect(container.querySelector(".job-row .job-state")?.textContent).toBe("Done");
-  expect(buttons()).toEqual(["Log"]);
+  expect(words()).toMatch(/^Ran spi reconcile --all · .+ · 0s · exit 0$/u);
+  expect(all(".job-row button").map((button) => button.textContent)).toEqual(["Log"]);
+  expect(block()).toEqual([]);
 });
 
 it("reads the jobs again after a failed read while the thread waits on a job, and draws the job", async () => {
@@ -2051,7 +2048,7 @@ it("reads the jobs again after a failed read while the thread waits on a job, an
     await act(async () => host.fail(reads().at(-1)?.id ?? ""));
     expect(
       container.querySelector(`#app-sidebar [data-thread-row="${threadId}"]`)?.textContent,
-    ).toContain("Waiting on a job");
+    ).toContain("A job is running");
     expect(all(".job-row")).toHaveLength(0);
     const before = reads().length;
     await act(async () => vi.advanceTimersByTime(10000));
@@ -2071,7 +2068,7 @@ it("reads the jobs again after a failed read while the thread waits on a job, an
         ],
       }),
     );
-    expect(all(".job-row button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
+    expect(all(".now-block button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
   } finally {
     await act(async () => host.unavailable("Test completed"));
     vi.useRealTimers();
@@ -2121,7 +2118,7 @@ it("draws a running job when the turn-end read failed and the thread's summary s
     await act(async () => host.relist());
     expect(
       container.querySelector(`#app-sidebar [data-thread-row="${threadId}"]`)?.textContent,
-    ).toContain("Waiting on a job");
+    ).toContain("A job is running");
     expect(reads()).toHaveLength(turnEnd + 2);
     await act(async () =>
       host.reply("thread.jobs", "thread.jobs.result", {
@@ -2138,7 +2135,7 @@ it("draws a running job when the turn-end read failed and the thread's summary s
         ],
       }),
     );
-    expect(all(".job-row button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
+    expect(all(".now-block button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
     await act(async () => vi.advanceTimersByTime(2000));
     expect(reads()).toHaveLength(turnEnd + 3);
 
@@ -2202,8 +2199,10 @@ it("draws a draft's running job while Fusion revises and the draft's spi step ne
         host.reply("thread.jobs", "thread.jobs.result", { threadId, jobs: [job] }),
       );
     }
-    expect(container.querySelector(".job-row .job-command")?.textContent).toBe("spi status --json");
-    expect(all(".job-row button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
+    expect(container.querySelector(".job-row .job-words")?.textContent).toMatch(
+      /^Running spi status --json · /u,
+    );
+    expect(all(".now-block button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
   } finally {
     await act(async () => host.unavailable("Test completed"));
     vi.useRealTimers();

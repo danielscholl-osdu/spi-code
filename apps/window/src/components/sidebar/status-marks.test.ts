@@ -402,3 +402,9 @@ it.each([
 ] as const)("dots %s", (_name, interrupts, marks, dot) => {
   expect(statusDot(interrupts, marks)).toBe(dot);
 });
+
+it("dots running work below an error and a warning", () => {
+  expect(statusDot(0, quiet, 2)).toBe("work");
+  expect(statusDot(0, ["warning"], 2)).toBe("warning");
+  expect(statusDot(1, ["warning"], 2)).toBe("error");
+});

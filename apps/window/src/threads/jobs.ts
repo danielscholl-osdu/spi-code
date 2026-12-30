@@ -34,22 +34,6 @@ export function startedJob(
   return { jobId, argv, ended: summary };
 }
 
-const OUTCOME: Record<EndedJob["outcome"], string> = {
-  succeeded: "Done",
-  failed: "Failed",
-  cancelled: "Stopped",
-};
-
-/** "Queued", "Running", "Done", "Failed, exit 2", "Stopped". */
-export function jobWords(job: JobSummary | undefined, stopping: boolean): string | undefined {
-  if (stopping && job?.state !== "ended") return "Stopping";
-  if (!job) return undefined;
-  if (job.state === "queued") return "Queued";
-  if (job.state === "running") return "Running";
-  const code = job.outcome === "failed" && job.exitCode !== null ? `, exit ${job.exitCode}` : "";
-  return `${OUTCOME[job.outcome]}${code}`;
-}
-
 /**
  * The entries with each job the host lists that no step drew, at the end of the turn it started in:
  * a call stopped before its job id came back, a draft Fusion set aside, or a call whose result has

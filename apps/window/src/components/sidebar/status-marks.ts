@@ -210,18 +210,21 @@ export function statusRows(
   };
 }
 
-export type StatusDot = "error" | "warning";
+export type StatusDot = "error" | "warning" | "work";
 
 export const STATUS_DOT_LABEL: Readonly<Record<StatusDot, string>> = {
   error: "Something needs you now",
   warning: "Something is waiting",
+  work: "A job is running",
 };
 
-/** One dot for what a hidden list holds: error over warning, and none when nothing is marked. */
+/** One dot for what a hidden list holds: error over warning over running work, else none. */
 export function statusDot(
   interrupts: number,
   tones: readonly StatusMark["tone"][],
+  running = 0,
 ): StatusDot | undefined {
   if (interrupts > 0 || tones.includes("error")) return "error";
-  return tones.includes("warning") ? "warning" : undefined;
+  if (tones.includes("warning")) return "warning";
+  return running ? "work" : undefined;
 }

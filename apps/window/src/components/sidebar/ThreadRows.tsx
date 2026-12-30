@@ -2,15 +2,17 @@
 // SPDX-License-Identifier: MIT
 
 import { ContextMenu } from "@base-ui/react/context-menu";
-import { changeCounts } from "@spi-code/contracts";
+import { changeCounts, runningJobs } from "@spi-code/contracts";
 import { useEffect, useState } from "react";
 import { useStore } from "zustand";
 import { parseRoute, type Route, replaceRoute } from "../../app/navigation.js";
 import { shiftShortcutLabel } from "../../app/shortcuts.js";
 import { changesStore } from "../../panels/thread/changes-store.js";
 import { watchStore } from "../../store/watch.js";
+import { jobsStore } from "../../threads/jobs-store.js";
+import { requestReads } from "../../threads/request-line.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
-import { sweptRequest } from "../../threads/usePlaceFacts.js";
+import { failedChecks, sweptRequest } from "../../threads/usePlaceFacts.js";
 import { useNow } from "../evidence/useNow.js";
 import { age } from "../evidence/words.js";
 import { Icon } from "../icons/Icon.js";
@@ -98,11 +100,16 @@ export function ThreadRow({
   const [deleting, setDeleting] = useState(false);
   const snapshot = useStore(watchStore, (state) => state.snapshot);
   const files = useStore(changesStore, ({ changes }) => changeCounts(changes[thread.id])?.files);
+  const jobs = useStore(jobsStore, ({ lists }) => lists[thread.id]);
+  const read = useStore(requestReads, ({ reads }) => reads[thread.id]);
+  const { scope, request } = thread.thread;
   const sub =
     group &&
     threadSub(thread, group, {
       files,
-      request: sweptRequest(snapshot?.body, thread.thread.scope, thread.thread.request),
+      request: sweptRequest(snapshot?.body, scope, request),
+      failed: failedChecks(snapshot?.body, scope, request, read),
+      jobs: runningJobs(jobs),
     });
   const settle = () =>
     threadStore.getState().settle(thread, (threads) => {
@@ -126,8 +133,19 @@ export function ThreadRow({
           {unreadable ? "Can't be read" : (thread.thread.title ?? "Untitled thread")}
         </span>
         {!unreadable && sub && (
-          <span className="sidebar-thread-sub" data-status={thread.status}>
-            {sub}
+          <span
+            className="sidebar-thread-sub"
+            data-status={thread.status}
+            data-tone={sub.tone}
+            title={sub.title}
+          >
+            {sub.words}
+            {sub.failed && (
+              <>
+                {" · "}
+                <span data-tone="error">{sub.failed}</span>
+              </>
+            )}
           </span>
         )}
       </span>

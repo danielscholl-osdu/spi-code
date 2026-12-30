@@ -31,6 +31,8 @@ export interface JobLog {
 type JobsState = {
   /** Each thread's jobs as the host last listed them; absent until read, or once the host went away. */
   lists: Readonly<Record<string, readonly JobSummary[]>>;
+  /** Each thread's last list, kept while the host is away to name the work whose state is not known. */
+  known: Readonly<Record<string, readonly JobSummary[]>>;
   /** Jobs the operator stopped that the host has not yet listed as ended. */
   stopping: Readonly<Record<string, true>>;
   logs: Readonly<Record<string, JobLog>>;
@@ -100,8 +102,9 @@ export function createJobsStore(
           const job = jobs.find(({ jobId }) => jobKey(threadId, jobId) === key);
           return job !== undefined && job.state !== "ended";
         };
-        set(({ lists, stopping }) => ({
+        set(({ lists, known, stopping }) => ({
           lists: { ...lists, [threadId]: jobs },
+          known: { ...known, [threadId]: jobs },
           stopping: Object.fromEntries(
             Object.keys(stopping)
               .filter(stands)
@@ -127,7 +130,7 @@ export function createJobsStore(
       polls.delete(threadId);
     };
     const lose = (restarted: boolean) => {
-      const known = Object.keys(get().lists);
+      const known = Object.keys(get().known);
       waiting.clear();
       reading.clear();
       again.clear();
@@ -137,6 +140,7 @@ export function createJobsStore(
     };
     return {
       lists: {},
+      known: {},
       stopping: {},
       logs: {},
       read,

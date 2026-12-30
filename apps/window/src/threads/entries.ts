@@ -1,6 +1,8 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+export { elapsed } from "@spi-code/contracts";
+
 import {
   blockedWords,
   type Card,
@@ -87,16 +89,6 @@ export const inTree = (path: string) =>
     "",
   );
 const fileOf = (path: string) => path.split(/[\\/]/u).filter(Boolean).at(-1) ?? path;
-
-/** "4s", "1m 05s", "2h 03m": how long a turn has run. */
-export function elapsed(ms: number): string {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  if (minutes < 60) return `${minutes}m ${pad(seconds % 60)}s`;
-  return `${Math.floor(minutes / 60)}h ${pad(minutes % 60)}m`;
-}
 
 const RUN_ENDS: Readonly<Record<string, string>> = {
   success: "Passed",

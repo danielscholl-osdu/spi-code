@@ -5,6 +5,7 @@ import { z } from "zod";
 import { CardDecisionResultSchema, CardDecisionSchema, CardSchema } from "./cards.js";
 import { PROTOCOL_VERSION } from "./watch/messages.js";
 
+export * from "./job-words.js";
 export * from "./thread-place.js";
 export * from "./thread-steps.js";
 

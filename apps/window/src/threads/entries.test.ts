@@ -1105,3 +1105,40 @@ it("keys each job's row by its job, when two turns reuse a call id", () => {
   const rows = timelineRows(entries, new Set()).filter(({ kind }) => kind === "job");
   expect(rows.map(({ id }) => id)).toEqual(["job:j1", "job:j2"]);
 });
+
+it("draws a job's line last in the turn that started it, under what Copilot said", () => {
+  const { entries } = threadEntries(
+    [
+      created,
+      sent("m1", { prompt: "Reconcile" }),
+      event("u1", { type: "turn.started", messageId: "m1" }),
+      event("u1", {
+        type: "tool.started",
+        callId: "s1",
+        name: "spi",
+        kind: "tool",
+        arguments: { argv: ["reconcile"] },
+      }),
+      event("u1", {
+        type: "tool.finished",
+        callId: "s1",
+        outcome: "completed",
+        result: JSON.stringify({ jobId: "j1", state: "running" }),
+        resultBytes: 1,
+        durationMs: 1,
+      }),
+      event("u1", { type: "assistant.delta", text: "I'll report here." }),
+      event("u1", { type: "turn.finished", outcome: "completed" }),
+      sent("m2", { prompt: "Thanks" }),
+    ],
+    models,
+  );
+  expect(timelineRows(entries, new Set()).map(({ kind }) => kind)).toEqual([
+    "user",
+    "turn",
+    "answer",
+    "job",
+    "user",
+    "turn",
+  ]);
+});

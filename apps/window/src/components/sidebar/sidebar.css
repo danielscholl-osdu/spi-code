@@ -66,6 +66,7 @@
 .app-sidebar [data-sidebar-row] > .sidebar-mark[data-mark][data-tone="work"] { background: var(--work); }
 .sidebar-toggle-dot { flex: none; width: 7px; height: 7px; border-radius: 4px; background: var(--warning); }
 .sidebar-toggle-dot[data-tone="error"] { background: var(--error); }
+.sidebar-toggle-dot[data-tone="work"] { background: var(--work); }
 .sidebar-toggle-dot { position: absolute; top: 4px; right: 3px; box-shadow: 0 0 0 2px var(--surface); }
 .sidebar-thread-count { margin-left: 4px; font-variant-numeric: tabular-nums; }
 .thread-item { position: relative; }
@@ -79,6 +80,8 @@
 .sidebar-thread-end[data-end="working"] svg { animation: thread-row-spin 1s linear infinite; }
 .sidebar-thread-end[data-end="waiting"] { color: var(--warning-text); font-weight: 700; }
 .sidebar-thread-sub[data-status="Waiting on you"] { color: var(--warning-text); }
+.sidebar-thread-sub[data-tone="work"] { color: var(--work); }
+.sidebar-thread-sub[data-tone="error"], .sidebar-thread-sub > [data-tone="error"] { color: var(--error-text); }
 .sidebar-thread-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
 .sidebar-thread-end[data-end="failed"] { color: var(--error-text); }
 .thread-item[data-unread] .sidebar-row-label { font-weight: 600; }

@@ -3,6 +3,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { Card } from "./cards.js";
+import type { CheckRead, CheckRow } from "./jobs.js";
 import {
   cardFacts,
   changesBar,
@@ -10,7 +11,7 @@ import {
   ownerMismatch,
   type PlaceFacts,
   threadJourney,
-  threadStations,
+  threadRail,
 } from "./thread-place.js";
 import type { ThreadWireEvent } from "./threads.js";
 
@@ -80,171 +81,102 @@ const facts = (over: Partial<PlaceFacts> = {}): PlaceFacts => ({
   clock: (at) => (typeof at === "string" ? at.slice(11, 16) : `@${at}`),
   ...over,
 });
-const rail = (over: Partial<PlaceFacts>) =>
-  threadStations(facts(over)).map(({ id, tone, value, sub, joint, dashed, mark }) => [
-    id,
-    tone,
-    value,
-    sub,
-    joint,
-    dashed === true,
-    mark?.words,
-  ]);
+const NOW = Date.UTC(2026, 11, 30, 9, 0);
+const lines = (over: Partial<PlaceFacts> = {}) => threadRail(facts(over), NOW);
+const line = (id: string, over: Partial<PlaceFacts>) => lines(over).find((each) => each.id === id);
+const branchNote = (over: Partial<PlaceFacts>) => line("branch", over)?.note;
 
 describe("the rail", () => {
-  it("puts an Asking thread on the shared copy, with the branch not reached", () => {
-    expect(rail({ live: "reading" })).toEqual([
-      [
-        "upstream",
-        "upstream",
-        "osdu/platform/system/storage",
-        undefined,
-        undefined,
-        false,
-        undefined,
+  it("puts upstream and the fork on one line that opens, over the place Copilot reads", () => {
+    const [source, branch, ...rest] = lines({ live: "reading" });
+    expect(source).toMatchObject({
+      value: "osdu/…/storage",
+      to: "Azure/osdu-spi-storage",
+      note: "main",
+      opens: [
+        { value: "osdu/platform/system/storage", sub: "0 behind at the 09:27 sweep" },
+        { value: "Azure/osdu-spi-storage", sub: "main" },
       ],
-      [
-        "fork",
-        "fork",
-        "Azure/osdu-spi-storage",
-        "main · a shared copy, read only",
-        "0 behind at the 09:27 sweep",
-        false,
-        "Reading",
-      ],
-      [
-        "branch",
-        "off",
-        "None yet",
-        "Choose Lands in to start one",
-        "Lands in starts a branch",
-        true,
-        undefined,
-      ],
-    ]);
+    });
+    expect(branch).toMatchObject({
+      value: "main",
+      note: "no branch yet",
+      mark: { words: "Reading", spin: true },
+    });
+    expect(rest).toEqual([]);
   });
 
-  it("says nothing of the lag the sweep did not read", () => {
+  it("says nothing of the lag the sweep did not read, nor of a fork not read", () => {
     const { behind: _, ...unread } = facts().upstream ?? { project: "", url: "" };
-    expect(threadStations(facts({ upstream: unread }))[1]?.joint).toBeUndefined();
-    expect(threadStations(facts({ fork: undefined }))[1]).toMatchObject({
+    expect(lines({ upstream: unread })[0]?.opens?.[0]?.sub).toBeUndefined();
+    expect(lines({ fork: undefined })[0]?.to).toBe("fork not read yet");
+    expect(lines({ scope: "template", fork: undefined })[0]).toMatchObject({
       value: "Not read yet",
-      tone: "off",
+      dim: true,
     });
   });
 
-  it("keeps an opened request pending and blue until a sweep reads it, and never green", () => {
-    const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
-    const opened = { type: "thread.pushed", opened: true, request: pr(127) } as never;
-    const journey = { writes: [], push: opened, opened };
-    const changes = read(undefined, PUSHED, false);
-    const last = (requestState?: "draft" | "open" | "finished") =>
-      threadStations(facts({ thread, journey, changes, requestState })).at(-1);
-    expect(last()).toMatchObject({
-      tone: "work",
-      value: "Draft PR #127",
-      sub: "Into main · pending until the next sweep reads it",
-    });
-    expect(last("open")).toMatchObject({
-      value: "PR #127",
-      sub: "Into main · open at the last sweep",
-    });
-    expect(last("finished")).toMatchObject({ tone: "off", value: "PR #127" });
-    const replaced = facts({ thread: { ...thread, request: pr(128) }, journey, changes });
-    expect(threadStations(replaced).at(-1)?.value).toBe("PR #128");
-    expect(changesBar(replaced)?.request?.words).toBe("PR #128");
-    expect(changesBar({ ...replaced, thread })?.request?.words).toBe("PR #127 · Draft");
-    const regular = { ...thread, request: { ...thread.request, draft: false } };
-    expect(threadStations(facts({ thread: regular, journey, changes })).at(-1)).toMatchObject({
-      value: "PR #127",
-      sub: "Into main · pending until the next sweep reads it",
-    });
-    expect(changesBar(facts({ thread: regular, journey, changes }))?.request?.words).toBe(
-      "PR #127",
-    );
+  it("says where Copilot is, and that it waits for the operator in amber", () => {
+    const mark = (live?: PlaceFacts["live"]) =>
+      line("branch", { thread: { landsIn: forkMain }, changes: read(), live })?.mark;
+    expect(mark()).toEqual({ words: "Here", tone: "work" });
+    expect(mark("editing")).toEqual({ words: "Editing", tone: "work", spin: true });
+    expect(mark("waiting")).toEqual({ words: "Waiting for you", tone: "warning" });
   });
 
   it.each([
-    ["PR", forkMain],
-    ["MR", upstream],
-  ])("never says a pushed branch has no %s while none is confirmed", (short, landsIn) => {
-    const thread = { landsIn, pushedHead: PUSHED };
-    const words = (changes: PlaceFacts["changes"]) => {
-      const stations = threadStations(facts({ thread, changes }));
-      return [stations.find(({ id }) => id === "branch")?.sub, stations.at(-1)?.value];
+    ["PR into main", forkMain],
+    ["MR into main", upstream],
+  ])("never says a pushed branch has no request while none is confirmed: %s", (value, landsIn) => {
+    const words = (pushedHead: string | undefined, changes: PlaceFacts["changes"]) => {
+      const over = {
+        thread: { landsIn, ...(pushedHead ? { pushedHead } : {}) },
+        changes,
+        publication: ready,
+      };
+      return [branchNote(over), line("request", over)?.value, line("request", over)?.note];
     };
-    expect(words(read(undefined, PUSHED, false))).toEqual([
-      `Pushed · ${short} not confirmed`,
-      "Not confirmed",
+    expect(words(PUSHED, read(undefined, PUSHED, false))).toEqual([
+      "Pushed",
+      value,
+      "not confirmed",
     ]);
-    expect(words(read())).toEqual(["Changed since the last push", "Not confirmed"]);
-    expect(threadStations(facts({ thread: { landsIn }, changes: read() })).at(-1)?.value).toBe(
-      "Not opened",
-    );
+    expect(words(PUSHED, read())).toEqual(["changed since the push", value, "not confirmed"]);
+    expect(words(undefined, read())).toEqual(["not pushed", value, "not opened"]);
   });
-
-  it.each([
-    ["finished", "merged or closed", ready, "none"],
-    ["open", "open", { ...ready, opens: "none", request: pr(127) }, "pull-request"],
-  ] as const)(
-    "credits the sweep with a request that is %s only when the host did not say so",
-    (requestState, words, publication, opens) => {
-      const thread = { landsIn: forkMain, request: pr(127), pushedHead: PUSHED };
-      const last = (publication?: PlaceFacts["publication"]) =>
-        threadStations(facts({ thread, requestState, publication })).at(-1)?.sub;
-      expect(last()).toBe(`Into main · ${words} at the last sweep`);
-      expect(last(publication)).toBe(`Into main · ${words}`);
-      expect(last({ ...publication, opens })).toBe(`Into main · ${words} at the last sweep`);
-    },
-  );
 
   it("goes amber on the branch when a changed file's owner is not where the work lands", () => {
     const changes = read([file("a"), file("core/B.java", "fork")]);
     const thread = { landsIn: upstream };
     expect(ownerMismatch(changes, upstream)).toEqual({ path: "core/B.java", owner: "fork" });
     expect(ownerMismatch(changes, forkMain)).toBeUndefined();
-    expect(threadStations(facts({ thread, changes }))[1]).toMatchObject({
-      id: "branch",
-      tone: "warn",
-      sub: "Not pushed · the fork owns a changed file",
+    expect(line("branch", { thread, changes })).toMatchObject({
+      note: "not pushed",
+      mark: { tone: "warning" },
+      detail: "The fork owns a changed file",
     });
   });
 
   it("tells no push remote from a push remote that was not read", () => {
     const thread = { landsIn: upstream };
-    const push = (publication: PlaceFacts["publication"]) =>
-      threadStations(facts({ thread, changes: read(), publication }))[2];
-    expect(
-      push({ state: "unavailable", reason: "none", url: "https://community.opengroup.org/x" }),
-    ).toMatchObject({ value: "None", tone: "warn", actions: ["open-upstream", "check-again"] });
-    expect(push({ state: "not read", reason: "GitLab did not answer." })).toMatchObject({
-      value: "Not read",
-      tone: "off",
-      sub: "GitLab did not answer.",
+    const at = (publication: PlaceFacts["publication"]) => {
+      const over = { thread, changes: read(), publication };
+      return [line("push", over), lines(over).map(({ id }) => id)] as const;
+    };
+    const [none, drawn] = at({ state: "unavailable", reason: "none", url: "https://x.org/y" });
+    expect(none).toMatchObject({
+      value: "Push remote: none",
+      actions: ["open-upstream", "check-again"],
+    });
+    expect(drawn).toEqual(["source", "branch", "push"]);
+    expect(at({ state: "not read", reason: "GitLab did not answer." })[0]).toMatchObject({
+      value: "Push remote: not read",
+      detail: "GitLab did not answer.",
       actions: ["check-again"],
     });
-    expect(
-      push({
-        ...ready,
-        opens: "merge-request",
-        base: "master",
-        repository: "osdu/platform/system/storage",
-        pushRepository: "me/storage",
-      }),
-    ).toMatchObject({ value: "me/storage", joint: "Pushes to your GitLab fork" });
-  });
-
-  it("puts an existing request before the branch it was checked out from", () => {
-    const thread = { landsIn: existing, request: pr(121) };
-    expect(rail({ thread, changes: read() }).map(([id]) => id)).toEqual([
-      "upstream",
-      "fork",
-      "request",
-      "branch",
-    ]);
-    expect(threadStations(facts({ thread, changes: read() })).at(-1)?.sub).toBe(
-      "Not pushed · Push to PR #121 updates it",
-    );
+    const ownFork = at({ ...ready, opens: "merge-request", pushRepository: "me/storage" })[0];
+    expect(ownFork).toMatchObject({ value: "me/storage", note: "your fork" });
+    expect(at({ ...ready, opens: "merge-request" })[0]).toBeUndefined();
   });
 
   it("shows a program thread's writes and gives Template no upstream", () => {
@@ -263,14 +195,200 @@ describe("the rail", () => {
     const journey = {
       writes: [card("pending"), card("applied"), card("declined"), card("unknown")],
     };
-    expect(rail({ scope: "program", journey }).map(([, tone, value]) => [tone, value])).toEqual([
-      ["fork", "No local code"],
-      ["warn", "Merge PR #273"],
-      ["ok", "PR #273 merged"],
-      ["off", "PR #273 still open"],
-      ["warn", "Merge PR #273"],
+    expect(
+      lines({ scope: "program", journey }).map(({ tone, value, detail }) => [tone, value, detail]),
+    ).toEqual([
+      ["fork", "Every fork", "Reads the sweep. Writes go through approvals."],
+      ["warn", "Merge PR #273", "partition · into main"],
+      ["ok", "PR #273 merged", "partition · into main · @7"],
+      ["off", "PR #273 still open", "partition · you declined"],
+      ["warn", "Merge PR #273", "partition · its outcome is not known"],
     ]);
-    expect(rail({ scope: "template" }).map(([id]) => id)).toEqual(["fork", "branch"]);
+    expect(lines({ scope: "template" })[0]).toMatchObject({ value: "Azure/osdu-spi-storage" });
+    expect(lines({ scope: "template" })[0]?.opens).toBeUndefined();
+  });
+});
+
+describe("the request line", () => {
+  const OLD = "c".repeat(40);
+  const minutes = (count: number) => NOW - count * 60_000;
+  const rows = (failed: number, running: number, passed: number): CheckRow[] => [
+    ...Array.from({ length: failed }, (_, at) => ({
+      name: `Failed ${at + 1}`,
+      group: "failed" as const,
+      link: at ? `https://github.com/x/${at}` : null,
+    })),
+    ...Array.from({ length: running }, () => ({
+      name: "r",
+      group: "running" as const,
+      link: null,
+    })),
+    ...Array.from({ length: passed }, () => ({ name: "p", group: "skipped" as const, link: null })),
+  ];
+  type Read = Extract<CheckRead, { state: "read" }>;
+  const good = (of: CheckRow[], over: Partial<Read> = {}): Read => ({
+    state: "read",
+    at: minutes(1),
+    head: PUSHED,
+    settled: !of.some(({ group }) => group === "running"),
+    rows: of,
+    ...over,
+  });
+  const unread = { state: "not_read", at: minutes(0), reason: "signed out of GitHub" } as const;
+  const thread = { landsIn: forkMain, request: pr(132), pushedHead: PUSHED };
+  const request = { forge: "github", repository: "azure/osdu-spi-storage", number: 132 } as const;
+  const push = (head: string, at: number) =>
+    ({ writes: [], push: { type: "thread.pushed", head, at, request: pr(132) } }) as never;
+  const over = (last?: Read, latest: CheckRead | undefined = last, more = {}) => ({
+    thread,
+    requestState: "open" as const,
+    requestSweptAt: "2026-12-30T08:35:00Z",
+    requestRead: { request, last, latest },
+    ...more,
+  });
+  const said = (facts: Partial<PlaceFacts>) => {
+    const drawn = line("request", facts);
+    const { checks } = drawn ?? {};
+    return [
+      drawn?.tone,
+      drawn?.note,
+      checks?.mark,
+      [checks?.lead, checks?.rest].filter(Boolean).join(" · "),
+    ];
+  };
+  const open = "into main · open";
+
+  it.each([
+    [
+      "fresh and running",
+      over(good(rows(0, 6, 9))),
+      ["work", open, "spin", "6 running · 9 done · reading every minute"],
+    ],
+    [
+      "running, read a while ago",
+      over(good(rows(0, 6, 9), { at: minutes(5) })),
+      ["fork", open, "waiting", `6 running · 9 done · read @${minutes(5)}`],
+    ],
+    [
+      "failed with others running",
+      over(good(rows(1, 6, 8))),
+      ["error", open, "failed", "1 failed · 6 running · 8 done · reading every minute"],
+    ],
+    [
+      "failed and settled, however old the read",
+      over(good(rows(1, 0, 14), { at: minutes(9) })),
+      ["error", open, "failed", `1 failed · 14 done · read @${minutes(9)}`],
+    ],
+    [
+      "passed",
+      over(good(rows(0, 0, 15))),
+      ["ok", open, "passed", `Passed · 15 done · read @${minutes(1)}`],
+    ],
+    ["no checks", over(good([])), ["fork", open, undefined, `No checks · read @${minutes(1)}`]],
+    [
+      "nothing listed yet but something unfinished",
+      over(good([], { settled: false })),
+      ["work", open, "spin", "running · reading every minute"],
+    ],
+    [
+      "listed rows done, something unfinished",
+      over(good(rows(0, 0, 3), { settled: false })),
+      ["work", open, "spin", "running · 3 done · reading every minute"],
+    ],
+    [
+      "never read",
+      over(undefined, unread),
+      ["warn", `${open} · at the 08:35 sweep`, "unread", "Checks not read · signed out of GitHub"],
+    ],
+    [
+      "a later read that failed",
+      over(good(rows(1, 0, 14)), unread),
+      ["fork", open, "waiting", `1 failed · 14 done · read @${minutes(1)}`],
+    ],
+    [
+      "a new push",
+      over(good(rows(0, 0, 15), { head: OLD }), undefined, { journey: push(PUSHED, minutes(0)) }),
+      ["fork", open, "waiting", "No result for bbbbbbb yet"],
+    ],
+    [
+      "a new head GitHub has listed nothing for",
+      over(good([]), undefined, { journey: push(PUSHED, minutes(1.5)) }),
+      ["fork", open, "waiting", "No result for bbbbbbb yet"],
+    ],
+    [
+      "merged, by the read, with the sweep's time",
+      over(good(rows(0, 0, 15)), undefined, {
+        requestRead: {
+          request: { ...request, state: "merged", base: "main" },
+          last: good(rows(0, 0, 15)),
+          latest: good(rows(0, 0, 15)),
+        },
+        requestState: "finished",
+        finished: { as: "merged", at: "2026-12-30T09:20:00Z" },
+      }),
+      ["ok", "into main · merged 09:20", "passed", `Passed · 15 done · read @${minutes(1)}`],
+    ],
+    [
+      "closed, by the sweep",
+      over(undefined, undefined, {
+        requestState: "finished",
+        finished: { as: "closed", at: "2026-12-30T09:25:00Z" },
+      }),
+      ["fork", "into main · closed 09:25", undefined, ""],
+    ],
+    [
+      "draft and reopened, by the read over the sweep",
+      over(good(rows(0, 6, 9)), undefined, {
+        requestRead: {
+          request: { ...request, state: "draft" },
+          last: good(rows(0, 6, 9)),
+          latest: good(rows(0, 6, 9)),
+        },
+        requestState: "finished",
+        finished: { as: "closed" },
+      }),
+      ["work", "into main · draft", "spin", "6 running · 9 done · reading every minute"],
+    ],
+  ] as const)("%s", (_, facts, expected) => expect(said(facts)).toEqual(expected));
+
+  it("gives three failed checks a row, then the forge's page, which also stands in for a missing link", () => {
+    const checks = line("request", over(good(rows(4, 0, 11))))?.checks;
+    const page = `${pr(132).url}/checks`;
+    expect(checks?.failed).toEqual([
+      { name: "Failed 1", url: page },
+      { name: "Failed 2", url: "https://github.com/x/1" },
+      { name: "Failed 3", url: "https://github.com/x/2" },
+    ]);
+    expect(checks?.more).toEqual({ count: 1, url: page });
+  });
+
+  it("takes no read of another request, and no checks from a merge request's sweep", () => {
+    const other = over(good(rows(1, 0, 0)));
+    other.requestRead = { ...other.requestRead, request: { ...request, number: 9 } as never };
+    expect(line("request", other)?.checks).toBeUndefined();
+    const gitlab = {
+      thread: { landsIn: upstream, request: { ...pr(87), forge: "gitlab" as const } },
+      publication: { ...ready, base: "master" },
+      requestState: "open" as const,
+      requestSweptAt: "2026-12-30T08:35:00Z",
+    };
+    expect(line("request", gitlab)).toMatchObject({
+      value: "MR !87",
+      note: "into master · open · at the 08:35 sweep",
+    });
+    expect(line("request", gitlab)?.checks).toBeUndefined();
+  });
+
+  it("says when it was opened until a sweep or the host reads its state", () => {
+    const opened = { type: "thread.pushed", opened: true, at: 5, request: pr(132) } as never;
+    const fresh = { thread, journey: { writes: [], push: opened, opened } };
+    expect(line("request", fresh)?.note).toBe("into main · draft opened @5");
+    const regular = { ...thread, request: { ...thread.request, draft: false } };
+    expect(line("request", { ...fresh, thread: regular })?.note).toBe("into main · opened @5");
+    expect(line("request", { thread: regular })?.note).toBe("into main · not read yet");
+    expect(
+      line("request", { thread: regular, publication: { ...ready, opens: "none" } })?.note,
+    ).toBe(open);
   });
 });
 
@@ -345,7 +463,7 @@ describe("the changes bar", () => {
       where: "Updates PR #127",
       action: { words: "Push to PR #127" },
     });
-    expect(threadStations(back)[2]?.sub).toBe("Not pushed");
+    expect(branchNote(back)).toBe("not pushed");
     const on = facts({ thread, changes, publication: at });
     expect(changesBar(on)).toMatchObject({ where: "Pushed · up to date" });
     expect(changesBar(on)?.action).toBeUndefined();
@@ -354,39 +472,33 @@ describe("the changes bar", () => {
   });
 
   it.each([
-    ["in the fork", forkMain, "Pushed · PR not confirmed"],
-    ["upstream", upstream, "Pushed · MR not confirmed"],
-  ])(
-    "takes a push nobody recorded from the remote %s, and offers no Discard",
-    (_, landsIn, sub) => {
-      const thread = { landsIn };
-      const at = (observedHead: string | null, head = HEAD) =>
-        facts({
-          thread,
-          changes: read(undefined, head, false),
-          publication: { ...ready, observedHead },
-        });
-      const branch = (of: PlaceFacts) => threadStations(of).find(({ id }) => id === "branch")?.sub;
-      expect(changesBar(at(null))).toMatchObject({ discards: true });
-      expect(branch(at(null))).toBe("Not pushed");
-      expect(changesBar(at(HEAD))).toMatchObject({
-        where: "Pushed · up to date",
-        discards: false,
-        action: { kind: "open" },
+    ["in the fork", forkMain],
+    ["upstream", upstream],
+  ])("takes a push nobody recorded from the remote %s, and offers no Discard", (_, landsIn) => {
+    const thread = { landsIn };
+    const at = (observedHead: string | null, head = HEAD) =>
+      facts({
+        thread,
+        changes: read(undefined, head, false),
+        publication: { ...ready, observedHead },
       });
-      expect(branch(at(HEAD))).toBe(sub);
-      expect(changesBar(at(HEAD, PUSHED))).toMatchObject({ discards: false });
-      expect(branch(at(HEAD, PUSHED))).toBe("Changed since the last push");
-    },
-  );
+    expect(changesBar(at(null))).toMatchObject({ discards: true });
+    expect(branchNote(at(null))).toBe("not pushed");
+    expect(changesBar(at(HEAD))).toMatchObject({
+      where: "Pushed · up to date",
+      discards: false,
+      action: { kind: "open" },
+    });
+    expect(branchNote(at(HEAD))).toBe("Pushed");
+    expect(changesBar(at(HEAD, PUSHED))).toMatchObject({ discards: false });
+    expect(branchNote(at(HEAD, PUSHED))).toBe("changed since the push");
+  });
 
   it("takes no push for the thread's own from the request it started from", () => {
     const publication = { ...ready, opens: "none", observedHead: HEAD } as const;
     const thread = { landsIn: existing, request: pr(121) };
     const changes = read(undefined, PUSHED, false);
-    expect(threadStations(facts({ thread, changes, publication })).at(-1)?.sub).toBe(
-      "Not pushed · Push to PR #121 updates it",
-    );
+    expect(branchNote({ thread, changes, publication })).toBe("not pushed");
   });
 
   it("knows the thread's own push of a request it started from by the branch it holds", () => {
@@ -416,19 +528,18 @@ describe("the changes bar", () => {
   });
 
   it.each([
-    ["in the fork", forkMain, pr(42), "PR #42", "PR → other", "Into other · open", "PR into other"],
+    ["in the fork", forkMain, pr(42), "PR #42", "PR → other", "into other · open"],
     [
       "upstream",
       upstream,
       { ...pr(73), forge: "gitlab" },
       "MR !73",
       "MR → other",
-      "Into upstream other · open",
-      "MR into upstream other",
+      "into other · open",
     ],
   ] as const)(
     "says the base a request %s is really open into, and why nothing may be pushed",
-    (_, landsIn, request, name, where, sub, joint) => {
+    (_, landsIn, request, name, where, note) => {
       const reason = `${name} is open from spi/arithmetic-check into other.`;
       const over = {
         thread: { landsIn, request, pushedHead: PUSHED },
@@ -442,13 +553,7 @@ describe("the changes bar", () => {
         },
       } as const;
       expect(bar(over)).toMatchObject({ where, blocked: reason, action: { disabled: reason } });
-      const stations = threadStations(facts(over));
-      expect(stations.at(-1)).toMatchObject({ value: name, sub, joint });
-      expect(stations.find(({ id }) => id === "branch")?.joint).toMatch(/main$/u);
-      if (landsIn === upstream)
-        expect(stations.find(({ id }) => id === "push")?.label).toBe(
-          "Push remote · GitLab · upstream",
-        );
+      expect(line("request", over)).toMatchObject({ value: name, note });
     },
   );
 
@@ -534,15 +639,14 @@ describe("the changes bar", () => {
       action: { kind: "push", words: "Push to PR #121's branch" },
     });
     expect(pushing?.action).not.toHaveProperty("updates");
-    const sub = (more: Partial<PlaceFacts>) =>
-      threadStations(facts({ ...over, changes: read(), ...more })).at(-1)?.sub;
-    expect(sub({})).toBe("Not pushed");
+    const note = (more: Partial<PlaceFacts>) => branchNote({ ...over, changes: read(), ...more });
+    expect(note({})).toBe("not pushed");
     expect(
-      sub({
+      note({
         thread: { ...over.thread, pushedHead: PUSHED },
         changes: read(undefined, PUSHED, false),
       }),
-    ).toBe("Pushed · up to date");
+    ).toBe("Pushed");
   });
 
   it.each([
@@ -622,7 +726,7 @@ describe("upstream's default branch", () => {
   const words = (over: Partial<PlaceFacts>) =>
     JSON.stringify([
       changesBar(facts({ thread, changes: read(), ...over })),
-      threadStations(facts({ thread, changes: read(), ...over })),
+      lines({ thread, changes: read(), ...over }),
       openingWords(facts({ thread, changes: read(), ...over })),
     ]);
   const observed = {
@@ -635,24 +739,21 @@ describe("upstream's default branch", () => {
   it("is the one the host read, never the ref the worktree was cut from", () => {
     const over = { thread, changes: read(), publication: observed };
     expect(changesBar(facts(over))?.where).toBe("MR → master");
-    expect(threadStations(facts(over))[1]?.joint).toBe("Branched from master");
-    expect(threadStations(facts(over)).at(-1)?.sub).toBe("Into upstream master");
+    expect(line("source", over)?.note).toBe("master");
+    expect(line("request", over)?.value).toBe("MR into master");
     expect(words({ publication: observed })).not.toContain("refs/");
   });
 
   it("is said to be unread until the host reads it", () => {
     const over = { thread, changes: read() };
     expect(changesBar(facts(over))?.where).toBe("MR → upstream");
-    expect(threadStations(facts(over))[0]?.sub).toBe("Default branch not read yet");
-    expect(threadStations(facts(over))[1]?.joint).toBe("Branched from upstream");
-    expect(threadStations(facts(over)).at(-1)?.sub).toBe("Into upstream");
+    expect(line("source", over)?.note).toBe("default branch not read yet");
+    expect(line("request", over)?.value).toBe("MR into upstream");
     expect(words({})).not.toContain("refs/");
   });
 
   it("still names it when there is no remote to push to", () => {
     const publication = { state: "unavailable", reason: "No fork.", base: "master" } as const;
-    expect(threadStations(facts({ thread, changes: read(), publication })).at(-1)?.sub).toBe(
-      "Into upstream master · needs a push remote",
-    );
+    expect(line("source", { changes: read(), publication, thread })?.note).toBe("master");
   });
 });

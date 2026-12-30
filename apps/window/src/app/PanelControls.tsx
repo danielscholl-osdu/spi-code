@@ -81,7 +81,7 @@ export function PanelShortcuts({
   return null;
 }
 
-/** Today's Interrupts, the sidebar's other marks and the sweep's tone while the sidebar is out of sight. */
+/** Today's Interrupts, the sidebar's other marks, the sweep's tone and what runs while the sidebar is out of sight. */
 function useHiddenSidebarDot(route: Route | undefined) {
   const body = useStore(watchStore, (state) => state.snapshot?.body ?? null);
   const progress = useStore(watchStore, (state) => state.progress);
@@ -89,7 +89,9 @@ function useHiddenSidebarDot(route: Route | undefined) {
   const sweep = tone === "bad" ? "error" : tone === "warn" ? "warning" : undefined;
   const rows = useSidebarRows(body ?? undefined, route);
   const tones = sidebarTones(body ?? undefined, rows, Date.now());
-  return statusDot(body ? countInterrupts(body.briefing) : 0, sweep ? [...tones, sweep] : tones);
+  const running = rows.threadRows.filter(({ jobRunning }) => jobRunning).length;
+  const interrupts = body ? countInterrupts(body.briefing) : 0;
+  return { dot: statusDot(interrupts, sweep ? [...tones, sweep] : tones, running), running };
 }
 
 /**
@@ -107,15 +109,19 @@ export function SidebarToggle({
 } = {}) {
   const { closePanel } = useNarrowSidebar(rightPanelOpen, onCloseRightPanel);
   const { visible } = useSidebar();
-  const dot = useHiddenSidebarDot(route);
+  const { dot, running } = useHiddenSidebarDot(route);
+  const name =
+    !visible && running
+      ? `Show sidebar · ${running} ${running === 1 ? "job" : "jobs"} running`
+      : "Toggle sidebar";
   return (
     <SidebarTrigger
       onClick={closePanel}
       className="panel-toggle sidebar-toggle"
-      aria-label="Toggle sidebar"
+      aria-label={name}
       aria-controls="app-sidebar"
       aria-keyshortcuts={ariaShortcut("b")}
-      title={`Toggle sidebar (${shortcutLabel("b")})`}
+      title={`${name} (${shortcutLabel("b")})`}
     >
       <Icon name="panelLeft" />
       {!visible && dot && <StatusDotMark dot={dot} className="sidebar-toggle-dot" />}

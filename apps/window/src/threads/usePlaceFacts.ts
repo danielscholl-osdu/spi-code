@@ -3,7 +3,9 @@
 
 import {
   branchOf,
+  checkCounts,
   type PlaceFacts,
+  type RequestRead,
   type ThreadWireEvent,
   threadJourney,
   type ViewSnapshot,
@@ -14,6 +16,7 @@ import { codeLink, programRepository, serviceRepository } from "../components/re
 import { changesStore } from "../panels/thread/changes-store.js";
 import { publicationStore } from "../panels/thread/publication-store.js";
 import { clockTime } from "../time.js";
+import { requestReads } from "./request-line.js";
 import { requestInSweep, requestKey } from "./request-ownership.js";
 import { PROGRAM } from "./scopes.js";
 import type { ThreadSummary } from "./store.js";
@@ -59,13 +62,33 @@ function sweptAt(body: Body, scope: string, request: ThreadSummary["thread"]["re
   const key = requestKey(request.url);
   const pulls = body.services?.find(({ service }) => service === scope)?.work?.pulls;
   const row = pulls?.rows.find(({ url }) => requestKey(url) === key);
-  if (!row) return requestInSweep(body, request.url) ? { state: "open" as const } : undefined;
+  if (!row) {
+    if (!requestInSweep(body, request.url)) return undefined;
+    return { state: "open" as const, at: body.sweptAt };
+  }
   const state = row.state !== "open" ? "finished" : row.draft ? "draft" : "open";
-  return { state, at: pulls?.at } as const;
+  const finished =
+    row.state === "open" ? undefined : ({ as: row.state, at: row.finishedAt } as const);
+  return { state, at: pulls?.at, finished } as const;
 }
 
 /** What the newest sweep says of a request; nothing until one read it. */
 export const sweptRequest = (...asked: Parameters<typeof sweptAt>) => sweptAt(...asked)?.state;
+
+/** How many checks failed on a thread's open request: as the forge last said, else as the sweep did. */
+export function failedChecks(
+  body: Body,
+  scope: string,
+  request: ThreadSummary["thread"]["request"],
+  read: RequestRead | undefined,
+): number | undefined {
+  if (!request) return undefined;
+  if (read?.last) return checkCounts(read.last.rows).failed;
+  const key = requestKey(request.url);
+  const pulls = body?.services?.find(({ service }) => service === scope)?.work?.pulls;
+  const row = pulls?.rows.find(({ url }) => requestKey(url) === key);
+  return row?.state === "open" ? row.checks.failed.length : undefined;
+}
 
 export const placeScope = (scope: string): PlaceFacts["scope"] =>
   scope === PROGRAM
@@ -114,6 +137,7 @@ export function usePlaceFacts(
   useBranchReads(id, summary, running);
   const changes = useStore(changesStore, (state) => state.changes[id]);
   const publication = useStore(publicationStore, (state) => state.publications[id]);
+  const requestRead = useStore(requestReads, (state) => state.reads[id]);
   const readAt = useStore(publicationStore, (state) => state.readAt[id] ?? 0);
   /** The last whole read, which stands while the host reads again. */
   const held = useRef<{ id: string; changes: typeof changes }>(undefined);
@@ -145,8 +169,18 @@ export function usePlaceFacts(
             : swept?.state === "finished"
               ? "open"
               : swept?.state,
-      live: running ? (branchOf(thread.landsIn) ? "editing" : "reading") : undefined,
+      requestSweptAt: swept?.at,
+      finished: swept?.finished,
+      requestRead,
+      live:
+        summary.status === "Waiting on you"
+          ? "waiting"
+          : running
+            ? branchOf(thread.landsIn)
+              ? "editing"
+              : "reading"
+            : undefined,
       clock,
     };
-  }, [summary, journey, read, publication, readAt, body, running]);
+  }, [summary, journey, read, publication, readAt, requestRead, body, running]);
 }

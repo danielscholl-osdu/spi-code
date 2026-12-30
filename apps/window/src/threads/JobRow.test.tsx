@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: MIT
 
 import { type JobSummary, type Message, PROTOCOL_VERSION } from "@spi-code/contracts";
-import { act, useState } from "react";
+import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hostMessage, installSpi } from "../test-utils/harness.js";
 import { JobRow } from "./JobRow.js";
 import { jobsStore } from "./jobs-store.js";
@@ -75,112 +75,73 @@ const running: JobSummary = {
   state: "running",
 };
 
-function Harness({ entry }: { entry: JobEntry }) {
-  const [open, setOpen] = useState(false);
-  return <JobRow row={entry} open={open} toggle={() => setOpen(!open)} />;
-}
+const onJobCard = vi.fn();
+const onJobTab = vi.fn();
+const draw = (entry: JobEntry, working = false) =>
+  act(() =>
+    root.render(<JobRow row={entry} working={working} actions={{ onJobCard, onJobTab }} />),
+  );
+const list = (jobs: unknown[]) => {
+  act(() => jobsStore.getState().read("t1"));
+  reply("thread.jobs.result", { threadId: "t1", jobs });
+};
+const words = () => host.querySelector(".job-words")?.textContent;
+const ended = {
+  ...running,
+  state: "ended",
+  endedAt: running.startedAt + 65_000,
+  outcome: "cancelled",
+  exitCode: null,
+  ending: "stopped",
+  delivery: "reported",
+};
 
-it("claims no state before the host lists the job, then runs with Stop, Stopping and Stopped", () => {
-  act(() => root.render(<Harness entry={row} />));
-  expect(host.querySelector(".job-command")?.textContent).toBe("spi reconcile --all");
-  expect(host.querySelector(".job-state")).toBeNull();
-  expect(host.textContent).not.toContain("Stop");
+it("claims no state before the host lists the job, then opens the card while it runs", () => {
+  draw(row);
+  expect(words()).toBe("spi reconcile --all");
+  expect(host.querySelector("button")).toBeNull();
   expect(posted().map(({ type }) => type)).toEqual(["thread.jobs"]);
   reply("thread.jobs.result", { threadId: "t1", jobs: [running] });
-  expect(host.querySelector(".job-state")?.textContent).toBe("Running");
-  act(() => button("Stop").click());
-  const stop = posted().at(-1);
-  expect(stop).toMatchObject({ type: "thread.job.stop", payload: { threadId: "t1", jobId: "j1" } });
-  expect(host.querySelector(".job-state")?.textContent).toBe("Stopping");
-  expect([...host.querySelectorAll("button")].map((b) => b.textContent)).not.toContain("Stop");
-  reply("thread.job.stopped", { threadId: "t1", jobId: "j1", stopped: true }, stop);
-  const ended = { ...running, state: "ended", endedAt: Date.now(), outcome: "cancelled" };
-  reply("thread.jobs.result", { threadId: "t1", jobs: [{ ...ended, exitCode: null }] });
-  expect(host.querySelector(".job-state")?.textContent).toBe("Stopped");
-  expect(host.querySelector(".job-time")?.textContent).toBe("1m 05s");
-  expect(posted().filter(({ type }) => type === "thread.job.stop")).toHaveLength(1);
-});
-
-it("opens the job's full log in place, both streams, a page at a time", () => {
-  act(() => root.render(<Harness entry={row} />));
-  reply("thread.jobs.result", { threadId: "t1", jobs: [running] });
-  act(() => button("Log").click());
-  const [stdout, stderr] = posted().slice(-2);
-  expect([stdout?.payload, stderr?.payload]).toMatchObject([
-    { stream: "stdout", offset: 0 },
-    { stream: "stderr", offset: 0 },
-  ]);
-  const page = (request: Message | undefined, text: string) =>
-    reply(
-      "thread.job.log.result",
-      {
-        threadId: "t1",
-        jobId: "j1",
-        stream: (request?.payload as { stream?: string } | undefined)?.stream,
-        text,
-        nextOffset: text.length,
-        eof: request === stderr,
-      },
-      request,
-    );
-  page(stdout, "Reconciled 3 of 9\n");
-  page(stderr, "");
-  expect(host.querySelector(".job-log pre")?.textContent).toBe("Reconciled 3 of 9\n");
-  expect(host.querySelector("section[aria-label='Errors']")).toBeNull();
-  act(() => button("More").click());
-  expect(posted().at(-1)?.payload).toMatchObject({ stream: "stdout", offset: 18 });
-});
-
-it("reads a running job's end of output again on reopening and once the job ends", () => {
-  act(() => root.render(<Harness entry={row} />));
-  reply("thread.jobs.result", { threadId: "t1", jobs: [running] });
-  const logReads = () => posted().filter(({ type }) => type === "thread.job.log");
-  const page = (request: Message | undefined, text: string, nextOffset: number) =>
-    reply(
-      "thread.job.log.result",
-      {
-        threadId: "t1",
-        jobId: "j1",
-        stream: (request?.payload as { stream?: string } | undefined)?.stream,
-        text,
-        nextOffset,
-        eof: true,
-      },
-      request,
-    );
-  const answer = (texts: [string, string], offsets: [number, number]) => {
-    const [stdout, stderr] = logReads().slice(-2);
-    page(stdout, texts[0], offsets[0]);
-    page(stderr, texts[1], offsets[1]);
-  };
-  act(() => button("Log").click());
-  answer(["Reconciled 3 of 9\n", ""], [18, 0]);
-  act(() => button("Log").click());
-  act(() => button("Log").click());
-  expect(
-    logReads()
-      .slice(-2)
-      .map(({ payload }) => payload),
-  ).toMatchObject([
-    { stream: "stdout", offset: 18 },
-    { stream: "stderr", offset: 0 },
-  ]);
-  expect(logReads()).toHaveLength(4);
-  answer(["", ""], [18, 0]);
-  act(() => jobsStore.getState().read("t1"));
-  const ended = { ...running, state: "ended", endedAt: Date.now(), outcome: "failed", exitCode: 1 };
+  expect(words()).toMatch(/^Running spi reconcile --all · .+ · 1m 05s$/u);
+  const line = host.querySelector("button");
+  expect(line?.getAttribute("aria-label")).toBe("spi reconcile --all running · 1m 05s · show card");
+  act(() => line?.click());
+  expect(onJobCard).toHaveBeenCalledOnce();
+  act(() => jobsStore.getState().stop("t1", "j1"));
+  expect(words()).toMatch(/^Stopping spi reconcile --all · /u);
+  reply("thread.job.stopped", { threadId: "t1", jobId: "j1", stopped: true });
   reply("thread.jobs.result", { threadId: "t1", jobs: [ended] });
-  expect(logReads()).toHaveLength(6);
-  answer(["Reconciled 9 of 9\n", "partition missing\n"], [36, 18]);
-  expect(host.querySelector(".job-log pre")?.textContent).toBe(
-    "Reconciled 3 of 9\nReconciled 9 of 9\n",
-  );
-  expect(host.querySelector("section[aria-label='Errors'] pre")?.textContent).toBe(
-    "partition missing\n",
-  );
+  expect(words()).toMatch(/^Ran spi reconcile --all · .+ · stopped after 1m 05s$/u);
   act(() => button("Log").click());
-  act(() => button("Log").click());
-  expect(logReads()).toHaveLength(6);
+  expect(onJobTab).toHaveBeenCalledWith("log:j1");
+});
+
+it("says which work it last saw once the host is away, with no time and nothing to press", () => {
+  draw(row);
+  list([running]);
+  act(() =>
+    jobsStore.getState().receive(
+      hostMessage({
+        version: PROTOCOL_VERSION,
+        id: "gone",
+        kind: "response",
+        type: "error",
+        payload: { code: "host_unavailable", message: "Gone." },
+      }),
+    ),
+  );
+  expect(words()).toMatch(/^spi reconcile --all · .+ · state unknown · reconnecting$/u);
+  expect(host.querySelector("button")).toBeNull();
+});
+
+it("says when Copilot reads an ending no turn was given, and stops once a turn runs", () => {
+  draw(row);
+  list([{ ...ended, endedAt: Date.now() - 60_000, delivery: "held" }]);
+  expect(host.querySelector(".job-note")?.textContent).toBe(
+    "Copilot reads this when you next send",
+  );
+  draw(row, true);
+  expect(host.querySelector(".job-note")).toBeNull();
 });
 
 it("draws no plan until Copilot sets one, and each step's state by mark and name", () => {

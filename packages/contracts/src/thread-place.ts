@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 import type { Card } from "./cards.js";
+import { sameRequest, shortSha } from "./job-words.js";
+import { type CheckRead, checkCounts, checkCountWords, type RequestChecks } from "./jobs.js";
 import type { ThreadMessageSchema, ThreadWireEvent } from "./threads.js";
 
 type Wire = ReturnType<(typeof ThreadMessageSchema)["parse"]>;
@@ -12,13 +14,14 @@ type Changes = Payload<"thread.changes.result">["changes"] | { state: "reading" 
 type Publication = Payload<"thread.publication.result">["publication"] | { state: "reading" };
 type Pushed = Extract<ThreadWireEvent, { type: "thread.pushed" }>;
 
-export type StationTone = "upstream" | "fork" | "work" | "ok" | "warn" | "off";
+export type StationTone = "upstream" | "fork" | "work" | "ok" | "error" | "warn" | "off";
 export type StationIcon =
   | "upstream"
   | "github"
   | "gitlab"
   | "branch"
   | "pull"
+  | "push"
   | "alert"
   | "layers"
   | "ok"
@@ -26,23 +29,48 @@ export type StationIcon =
   | "folder";
 export type StationAction = "open-upstream" | "check-again" | "readiness";
 
-/** One stop on a thread's rail: a place its work comes from or goes to. */
-export interface RailStation {
+/** One place in full, as the rail's first line opens to it. */
+export interface RailPlace {
   id: string;
-  icon: StationIcon;
-  tone: StationTone;
   label: string;
   value: string;
   url?: string;
   sub?: string;
+}
+
+/** What the forge last said of the request's checks, on one line, with a row for each failed one. */
+export interface ChecksLine {
+  tone: "work" | "ok" | "error" | "warn" | "quiet";
+  mark?: "spin" | "passed" | "failed" | "unread" | "waiting";
+  lead: string;
+  rest?: string;
+  failed: readonly { name: string; url: string }[];
+  /** How many failed checks have no row, and the forge's page that lists them. */
+  more?: { count: number; url: string };
+}
+
+/** One line of a thread's rail: a place its work comes from or goes to. */
+export interface RailLine {
+  id: string;
+  icon: StationIcon;
+  tone: StationTone;
+  value: string;
+  /** The second place on the first line, which this one leads to. */
+  to?: string;
+  url?: string;
+  /** The value is no fact read: nothing is there yet, or it was not read. */
+  dim?: true;
+  /** What follows the value: a base, the push state, the request's state. */
+  note?: string;
+  /** What does not fit the line and must be said. */
+  detail?: string;
   /** Where Copilot is, or where the operator is waited for. */
   mark?: { words: string; tone: "work" | "warning"; spin?: true };
-  changes?: { files: number; added: number; removed: number };
+  changes?: ChangeCounts;
   actions?: readonly StationAction[];
-  /** What the line that leads here says. */
-  joint?: string;
-  /** The line that leads here is not reached yet. */
-  dashed?: true;
+  checks?: ChecksLine;
+  /** The places the line opens to. */
+  opens?: readonly RailPlace[];
 }
 
 export type OwnerSide = "fork" | "upstream";
@@ -106,10 +134,25 @@ export interface PlaceFacts {
   upstream?: { project: string; url: string; behind?: number; at?: string } | undefined;
   /** What the newest sweep's rows say of the thread's request. */
   requestState?: "draft" | "open" | "finished" | undefined;
-  /** What the turn is doing; absent when none runs. */
-  live?: "reading" | "editing" | undefined;
+  /** When the sweep that read `requestState` read it. */
+  requestSweptAt?: string | undefined;
+  /** How and when the sweep says the request finished. */
+  finished?: { as: "merged" | "closed"; at?: string | undefined } | undefined;
+  /** What the forge itself said of the request's checks. */
+  requestRead?: RequestRead | undefined;
+  /** What the turn is doing, or that it waits for the operator; absent when none runs. */
+  live?: "reading" | "editing" | "waiting" | undefined;
   /** An operator's clock time. */
   clock(at: string | number): string;
+}
+
+/** What the window holds of a thread's own request, read from its forge. */
+export interface RequestRead {
+  request: RequestChecks["request"];
+  /** The last read that answered; a new head clears the one before it. */
+  last?: Extract<CheckRead, { state: "read" }> | undefined;
+  /** The newest read, whether or not it answered. */
+  latest?: CheckRead | undefined;
 }
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
@@ -197,47 +240,25 @@ function pushedAll(facts: PlaceFacts): "read" | "recorded" | undefined {
   return changes.head === thread.pushedHead && !back ? "recorded" : undefined;
 }
 
-function branchWords(facts: PlaceFacts, landing: Branched, mismatch: boolean): string {
+function pushWords(facts: PlaceFacts): string {
   const { changes, thread } = facts;
-  const request = thread.request;
-  if (!changes || changes.state === "reading") return "Reading the branch";
-  if (changes.state !== "read") return "The branch was not read";
-  const finished = facts.requestState === "finished";
-  if (pushedAll(facts)) {
-    if (!request) return `Pushed · ${goesUpstream(landing) ? "MR" : "PR"} not confirmed`;
-    if (finished) return "Pushed · up to date";
-    return landing.target === "request"
-      ? `Pushed · ${requestName(request)} updated`
-      : `Pushed · up to date with the ${request.forge === "github" ? "PR" : "MR"}`;
-  }
+  if (!changes || changes.state === "reading") return "reading";
+  if (changes.state !== "read") return "not read";
+  if (pushedAll(facts)) return "Pushed";
   if (wasPushed(facts) && (changes.uncommitted || changes.head !== thread.pushedHead))
-    return "Changed since the last push";
-  if (mismatch)
-    return `Not pushed · ${goesUpstream(landing) ? "the fork" : "upstream"} owns a changed file`;
-  if (changes.files.length === 0) return "No changes yet";
-  if (landing.target === "request" && request && !finished)
-    return `Not pushed · Push to ${requestName(request)} updates it`;
-  return "Not pushed";
+    return "changed since the push";
+  return "not pushed";
 }
 
-function here(facts: PlaceFacts, live: "Reading" | "Editing"): NonNullable<RailStation["mark"]> {
-  return facts.live ? { words: live, tone: "work", spin: true } : { words: "Here", tone: "work" };
+function here({ live }: PlaceFacts, busy: "Reading" | "Editing"): NonNullable<RailLine["mark"]> {
+  if (live === "waiting") return { words: "Waiting for you", tone: "warning" };
+  return live ? { words: busy, tone: "work", spin: true } : { words: "Here", tone: "work" };
 }
 
-function upstreamStation(facts: PlaceFacts, sub?: string): RailStation[] {
-  if (facts.scope !== "service" || !facts.upstream) return [];
-  const { project, url } = facts.upstream;
-  return [
-    {
-      id: "upstream",
-      icon: "gitlab",
-      tone: "upstream",
-      label: sub ? "Upstream · GitLab" : "Upstream · GitLab · read only",
-      value: project,
-      url,
-      ...(sub ? { sub } : {}),
-    },
-  ];
+/** "osdu/…/legal": a project by its group and its name. */
+function shortProject(project: string): string {
+  const parts = project.split("/");
+  return parts.length > 2 ? `${parts[0]}/…/${parts.at(-1)}` : project;
 }
 
 function behindWords({ upstream, clock }: PlaceFacts): string | undefined {
@@ -245,70 +266,75 @@ function behindWords({ upstream, clock }: PlaceFacts): string | undefined {
   return `${upstream.behind} behind at the ${clock(upstream.at)} sweep`;
 }
 
-function forkStation(facts: PlaceFacts, sub: string, joint?: string): RailStation {
-  const label =
-    facts.scope === "service" ? "Fork · GitHub · origin" : "Repository · GitHub · origin";
+/** Where the code comes from: upstream and the fork on one line that opens, or the one repository. */
+function sourceLine(facts: PlaceFacts, base: string): RailLine {
+  const { fork, upstream, scope } = facts;
+  const behind = behindWords(facts);
+  if (scope === "service" && upstream)
+    return {
+      id: "source",
+      icon: "upstream",
+      tone: "upstream",
+      value: shortProject(upstream.project),
+      to: fork?.repository ?? "fork not read yet",
+      note: base,
+      opens: [
+        {
+          id: "upstream",
+          label: "Upstream · GitLab · read only",
+          value: upstream.project,
+          url: upstream.url,
+          ...(behind ? { sub: behind } : {}),
+        },
+        {
+          id: "fork",
+          label: "Fork · GitHub · origin",
+          value: fork?.repository ?? "Not read yet",
+          ...(fork ? { url: fork.url } : {}),
+          sub: base,
+        },
+      ],
+    };
   return {
-    id: "fork",
+    id: "source",
     icon: "github",
-    tone: facts.fork ? "fork" : "off",
-    label,
-    value: facts.fork?.repository ?? "Not read yet",
-    ...(facts.fork ? { url: facts.fork.url } : {}),
-    sub,
-    ...(joint ? { joint } : {}),
+    tone: fork ? "fork" : "off",
+    value: fork?.repository ?? "Not read yet",
+    ...(fork ? { url: fork.url } : { dim: true as const }),
+    note: base,
   };
 }
 
-function askingStations(facts: PlaceFacts): RailStation[] {
+function askingLines(facts: PlaceFacts): RailLine[] {
   const { journey } = facts;
-  const upstream = upstreamStation(facts);
-  const fork = forkStation(
-    facts,
-    "main · a shared copy, read only",
-    upstream.length ? behindWords(facts) : undefined,
-  );
+  const source = sourceLine(facts, "main");
   if (journey.notCopied)
     return [
-      ...upstream,
-      { ...fork, sub: "main" },
+      source,
       {
         id: "copy",
         icon: "alert",
         tone: "warn",
-        label: "Local copy",
-        value: "Not copied",
-        sub: `${journey.notCopied.charAt(0).toUpperCase()}${journey.notCopied.slice(1)}. Answers come from the sweep.`,
+        value: "Local copy",
+        note: "not copied",
+        detail: `${journey.notCopied.charAt(0).toUpperCase()}${journey.notCopied.slice(1)}. Answers come from the sweep.`,
         actions: ["readiness"],
-        joint: "Copy failed",
-        dashed: true,
       },
     ];
   const gone = journey.discarded;
   return [
-    ...upstream,
-    { ...fork, mark: here(facts, "Reading") },
-    gone
-      ? {
-          id: "branch",
-          icon: "branch",
-          tone: "off",
-          label: "Branch",
-          value: "None",
-          sub: `Discarded at ${facts.clock(gone.at)}. Nothing was pushed.`,
-          joint: "Branch discarded",
-          dashed: true,
-        }
-      : {
-          id: "branch",
-          icon: "branch",
-          tone: "off",
-          label: "Branch",
-          value: "None yet",
-          sub: "Choose Lands in to start one",
-          joint: "Lands in starts a branch",
-          dashed: true,
-        },
+    source,
+    {
+      id: "branch",
+      icon: "branch",
+      tone: "fork",
+      value: "main",
+      note: gone ? "no branch" : "no branch yet",
+      ...(gone
+        ? { detail: `${gone.branch} discarded at ${facts.clock(gone.at)}. Nothing was pushed.` }
+        : {}),
+      mark: here(facts, "Reading"),
+    },
   ];
 }
 
@@ -323,167 +349,240 @@ const isDraft = ({ requestState, journey, thread }: PlaceFacts) =>
 const mergesInto = (landing: Branched, base: string | undefined) =>
   goesUpstream(landing) ? `upstream ${base ?? ""}`.trimEnd() : (base ?? "the fork");
 
-function requestStation(
+/** A check is read about once a minute while one is unfinished; a read older than this is not kept fresh. */
+const FRESH_MS = 2 * 60_000;
+/** GitHub lists a new head's checks some time after the push. */
+const EMPTY_GRACE_MS = 60_000;
+const ROWS = 3;
+
+const ownRequest = (request: NonNullable<Definition["request"]>) => ({
+  repository: request.repository,
+  number: request.requestNumber,
+});
+
+/** The read that belongs to the thread's request as it stands now, not to one before it. */
+function ownRead(facts: PlaceFacts): RequestRead | undefined {
+  const { requestRead, thread } = facts;
+  if (!requestRead?.request || !thread.request) return undefined;
+  return sameRequest(requestRead.request, ownRequest(thread.request)) ? requestRead : undefined;
+}
+
+/** The request's head as last known: the newer of the last read and the thread's own push. */
+export function requestHead(facts: PlaceFacts): string | undefined {
+  const { push } = facts.journey;
+  const read = ownRead(facts);
+  const latest = read?.latest?.head ? read.latest : read?.last;
+  return push?.head && push.at > (latest?.at ?? 0) ? push.head : latest?.head;
+}
+
+export function checksLine(facts: PlaceFacts, now: number): ChecksLine | undefined {
+  const { request } = facts.thread;
+  const read = ownRead(facts);
+  const { push } = facts.journey;
+  if (request?.forge !== "github") return undefined;
+  const head = requestHead(facts);
+  const none = (sha: string): ChecksLine => ({
+    tone: "quiet",
+    mark: "waiting",
+    lead: `No result for ${shortSha(sha)} yet`,
+    failed: [],
+  });
+  const last = read?.last?.head === head ? read?.last : undefined;
+  const latest =
+    read?.latest && (!push || read.latest.at >= push.at || last) ? read.latest : undefined;
+  if (!last) {
+    if (latest?.state === "not_read")
+      return {
+        tone: "warn",
+        mark: "unread",
+        lead: "Checks not read",
+        rest: latest.reason,
+        failed: [],
+      };
+    return push?.head && head === push.head ? none(push.head) : undefined;
+  }
+  if (last.rows.length === 0 && push?.head === last.head && last.at - push.at < EMPTY_GRACE_MS)
+    return none(last.head);
+  const counts = checkCounts(last.rows);
+  const unfinished = counts.running > 0 || !last.settled;
+  const at = `read ${facts.clock(last.at)}`;
+  const late = latest?.state === "not_read";
+  const over = finishedWord(facts) !== undefined;
+  const fresh = !late && !over && now - last.at < FRESH_MS;
+  const stale = late || (unfinished && !fresh);
+  const when = unfinished && fresh ? "reading every minute" : at;
+  const rows = last.rows.filter(({ group }) => group === "failed");
+  const failed = rows
+    .slice(0, ROWS)
+    .map(({ name, link }) => ({ name, url: link ?? `${request.url}/checks` }));
+  const more =
+    rows.length > ROWS ? { more: { count: rows.length - ROWS, url: `${request.url}/checks` } } : {};
+  // Something on the head is unfinished that no row shows yet.
+  const words = [
+    ...(unfinished && !counts.running ? ["running"] : []),
+    ...(counts.failed + counts.running + counts.done || !unfinished
+      ? [checkCountWords(counts)]
+      : []),
+  ].join(" · ");
+  if (stale) return { tone: "quiet", mark: "waiting", lead: `${words} · ${at}`, failed, ...more };
+  if (counts.failed) {
+    return {
+      tone: "error",
+      mark: "failed",
+      lead: `${counts.failed} failed`,
+      rest: [
+        ...(unfinished && !counts.running ? ["running"] : []),
+        ...(counts.running || counts.done ? [checkCountWords({ ...counts, failed: 0 })] : []),
+        when,
+      ].join(" · "),
+      failed,
+      ...more,
+    };
+  }
+  if (unfinished) return { tone: "work", mark: "spin", lead: words, rest: when, failed };
+  if (!counts.done) return { tone: "quiet", lead: `${words} · ${at}`, failed };
+  return { tone: "ok", mark: "passed", lead: "Passed", rest: `${words} · ${at}`, failed };
+}
+
+/** "merged 09:20" or "closed", as the forge or the sweep said; undefined while it is not finished. */
+function finishedWord(facts: PlaceFacts): string | undefined {
+  const { requestState, finished, clock } = facts;
+  const said = ownRead(facts)?.request?.state;
+  const as = said === "merged" || said === "closed" ? said : undefined;
+  if (said ? !as : requestState !== "finished") return undefined;
+  const time = finished?.at && (!as || as === finished.as) ? [clock(finished.at)] : [];
+  const word = as ?? finished?.as;
+  return word ? [word, ...time].join(" ") : "merged or closed";
+}
+
+/** "open", "merged 09:20", and where it came from when the forge itself was not read. */
+function requestWords(facts: PlaceFacts, unread: boolean): string {
+  const { requestState, requestSweptAt, journey, clock } = facts;
+  const ready = readyOf(facts);
+  const done = finishedWord(facts);
+  if (done) return done;
+  const said = ownRead(facts)?.request?.state;
+  if (said) return said;
+  const word = isDraft(facts) ? "draft" : "open";
+  if (requestState !== undefined && requestState !== "finished")
+    return unread && requestSweptAt ? `${word} · at the ${clock(requestSweptAt)} sweep` : word;
+  if (ready?.opens === "none" || ready?.elsewhere) return word;
+  const { opened } = journey;
+  return opened && opened.request?.url === facts.thread.request?.url
+    ? `${word === "draft" ? "draft opened" : "opened"} ${clock(opened.at)}`
+    : "not read yet";
+}
+
+const CHECK_TONES: Readonly<Record<ChecksLine["tone"], StationTone>> = {
+  work: "work",
+  ok: "ok",
+  error: "error",
+  warn: "warn",
+  quiet: "fork",
+};
+
+function requestLine(
   facts: PlaceFacts,
   landing: Branched,
   base: string | undefined,
-): RailStation {
+  now: number,
+): RailLine {
   const { request } = facts.thread;
   const gitlab = goesUpstream(landing);
-  const long = gitlab ? "Merge request" : "Pull request";
-  const into = mergesInto(landing, base);
+  const into = base ?? (gitlab ? "upstream" : "the fork");
   if (!request)
     return {
       id: "request",
       icon: "pull",
       tone: "off",
-      label: long,
-      value: wasPushed(facts) ? "Not confirmed" : "Not opened",
-      sub: gitlab ? `Into ${into}` : `Into ${into} · set by Lands in`,
-      dashed: true,
+      value: `${gitlab ? "MR" : "PR"} into ${into}`,
+      dim: true,
+      note: wasPushed(facts) ? "not confirmed" : "not opened",
     };
-  const { publication } = facts;
-  const finished = facts.requestState === "finished";
-  const answered = publication?.state === "ready" && (publication.opens !== "none") === finished;
-  const read = readyOf(facts)?.elsewhere
-    ? "open"
-    : facts.requestState
-      ? `${finished ? "merged or closed" : "open"}${answered ? "" : " at the last sweep"}`
-      : "pending until the next sweep reads it";
+  const checks = checksLine(facts, now);
+  const unread = checks?.tone === "warn";
   return {
     id: "request",
     icon: "pull",
-    tone: finished ? "off" : "work",
-    label: `${long} · ${gitlab ? "GitLab" : "GitHub"}`,
-    value: `${isDraft(facts) ? "Draft " : ""}${requestName(request)}`,
+    tone: checks ? CHECK_TONES[checks.tone] : "fork",
+    value: requestName(request),
     url: request.url,
-    sub: `Into ${into} · ${read}`,
+    ...(unread ? { dim: true as const } : {}),
+    note: `into ${ownRead(facts)?.request?.base ?? into} · ${requestWords(facts, unread || request.forge === "gitlab")}`,
+    ...(checks ? { checks } : {}),
   };
 }
 
-function branchStation(facts: PlaceFacts, landing: Branched, joint: string): RailStation {
+function branchLine(facts: PlaceFacts, landing: Branched): RailLine {
   const counts = changeCounts(facts.changes);
-  const mismatch = ownerMismatch(facts.changes, landing) !== undefined;
+  const mismatch = ownerMismatch(facts.changes, landing);
+  const mark = here(facts, "Editing");
   return {
     id: "branch",
     icon: "branch",
-    tone: mismatch ? "warn" : "work",
-    label: "Branch · local",
+    tone: "fork",
     value: landing.branch,
-    sub: branchWords(facts, landing, mismatch),
+    note: pushWords(facts),
+    mark: mismatch ? { ...mark, tone: "warning" } : mark,
     ...(counts?.files ? { changes: counts } : {}),
-    mark: { ...here(facts, "Editing"), ...(mismatch ? { tone: "warning" as const } : {}) },
-    joint,
+    ...(mismatch
+      ? { detail: `${mismatch.owner === "fork" ? "The fork" : "Upstream"} owns a changed file` }
+      : {}),
   };
 }
 
-function pushStation(facts: PlaceFacts): RailStation {
-  const { publication, journey } = facts;
-  const pushed = wasPushed(facts);
-  const joint = pushed ? "Pushed to" : "Pushes to";
+/** Where a branch for upstream is pushed, when that is not upstream itself. */
+function pushLine(facts: PlaceFacts): RailLine | undefined {
+  const { publication, upstream } = facts;
+  const line = { id: "push", icon: "push", tone: "off", dim: true } as const;
   if (publication?.state === "unavailable")
     return {
-      id: "push",
-      icon: "alert",
-      tone: "warn",
-      label: "Push remote",
-      value: "None",
-      sub: publication.url
-        ? "You can't push to upstream and have no GitLab fork of it. SPI Code creates none."
-        : publication.reason,
+      ...line,
+      value: "Push remote: none",
+      ...(publication.url ? {} : { detail: publication.reason }),
       actions: [...(publication.url ? (["open-upstream"] as const) : []), "check-again"],
-      joint: "No remote to push to",
-      dashed: true,
     };
-  if (publication?.state !== "ready")
+  if (publication?.state === "not read")
     return {
-      id: "push",
-      icon: "gitlab",
-      tone: "off",
-      label: "Push remote · GitLab",
-      value: publication?.state === "not read" ? "Not read" : "Reading",
-      sub:
-        publication?.state === "not read"
-          ? publication.reason
-          : "SPI Code is asking GitLab where you can push",
-      ...(publication?.state === "not read" ? { actions: ["check-again"] as const } : {}),
-      joint: `${joint} GitLab`,
-      dashed: true,
+      ...line,
+      value: "Push remote: not read",
+      detail: publication.reason,
+      actions: ["check-again"],
     };
+  if (publication?.state !== "ready") return { ...line, value: "Push remote: reading" };
   const own = publication.pushRepository;
-  const at = facts.upstream?.url;
-  const project = own ?? publication.repository;
+  if (!own) return undefined;
   return {
     id: "push",
-    icon: "gitlab",
-    tone: "upstream",
-    ...(at && project ? { url: new URL(`/${project}`, at).href } : {}),
-    label: own ? "Push remote · GitLab · your fork" : "Push remote · GitLab · upstream",
-    value: own ?? publication.repository ?? facts.upstream?.project ?? "Upstream",
-    sub: own
-      ? "You can't push to upstream, so the branch goes here"
-      : "You can push here, so the branch goes to upstream itself",
-    joint: `${joint} ${own || journey.push?.remote === "operator-fork" ? "your GitLab fork" : "upstream"}`,
-    ...(pushed ? {} : { dashed: true as const }),
+    icon: "push",
+    tone: "fork",
+    value: own,
+    ...(upstream ? { url: new URL(`/${own}`, upstream.url).href } : {}),
+    note: "your fork",
   };
 }
 
-function branchedStations(facts: PlaceFacts, landing: Branched): RailStation[] {
+function branchedLines(facts: PlaceFacts, landing: Branched, now: number): RailLine[] {
   const base = landingBase(landing, facts.publication);
-  const { request } = facts.thread;
-  if (landing.target === "request") {
-    const gitlab = landing.forge === "gitlab";
-    const from: RailStation = {
-      id: "request",
-      icon: "pull",
-      tone: facts.requestState === "finished" ? "off" : "work",
-      label: `Existing ${gitlab ? "merge" : "pull"} request · ${gitlab ? "GitLab" : "GitHub"}`,
-      value: requestName(landing),
-      ...(request ? { url: request.url } : {}),
-      sub: `${facts.requestState === "finished" ? "Merged or closed" : facts.requestState === "draft" ? "Draft" : "Open"} · this thread started from it`,
-      joint: `${requestName(landing)} into ${gitlab ? "upstream" : "the fork"}`,
-    };
-    const branch = branchStation(facts, landing, "Checked out its branch");
-    if (gitlab) return [...upstreamStation(facts, "The merge request's project"), from, branch];
-    return [
-      ...upstreamStation(facts),
-      forkStation(facts, "The pull request's repository", behindWords(facts)),
-      from,
-      branch,
-    ];
-  }
-  const into = mergesInto(landing, base);
-  const requestBase = readyOf(facts)?.elsewhere?.base ?? base;
-  const requestInto = mergesInto(landing, requestBase);
-  if (landing.target === "upstream") {
-    const push = pushStation(facts);
-    const opened = requestStation(facts, landing, requestBase);
-    return [
-      ...upstreamStation(facts, base ?? "Default branch not read yet"),
-      branchStation(facts, landing, `Branched from ${base ?? "upstream"}`),
-      push,
-      {
-        ...opened,
-        ...(request
-          ? { joint: `${isDraft(facts) ? "Draft MR" : "MR"} into ${requestInto}` }
-          : push.value === "None"
-            ? { sub: `Into ${into} · needs a push remote` }
-            : { joint: "Opens a merge request" }),
-      },
-    ];
-  }
-  const upstream = upstreamStation(facts);
-  return [
-    ...upstream,
-    forkStation(facts, into, upstream.length ? behindWords(facts) : undefined),
-    branchStation(facts, landing, `Branched from origin/${into}`),
-    {
-      ...requestStation(facts, landing, requestBase),
-      joint: request
-        ? `${isDraft(facts) ? "Draft PR" : "PR"} into ${requestInto}`
-        : "Create draft PR… pushes it to origin",
-    },
-  ];
+  const branch = branchLine(facts, landing);
+  const request = requestLine(facts, landing, readyOf(facts)?.elsewhere?.base ?? base, now);
+  if (!goesUpstream(landing)) return [sourceLine(facts, base ?? "main"), branch, request];
+  const { upstream } = facts;
+  const source: RailLine[] = upstream
+    ? [
+        {
+          id: "source",
+          icon: "gitlab",
+          tone: "upstream",
+          value: upstream.project,
+          url: upstream.url,
+          note: base ?? "default branch not read yet",
+        },
+      ]
+    : [];
+  const push = landing.target === "upstream" ? pushLine(facts) : undefined;
+  const none = facts.publication?.state === "unavailable" && !facts.thread.request;
+  return [...source, branch, ...(push ? [push] : []), ...(none ? [] : [request])];
 }
 
 const repositoryId = (repository: string) =>
@@ -526,79 +625,75 @@ export function cardFacts(card: Card): string[] {
   return words;
 }
 
-function writeStation(facts: PlaceFacts, card: Card): RailStation {
+function writeLine({ clock }: PlaceFacts, card: Card): RailLine {
   const merge = card.tool === "merge_pr";
   const subject = cardSubject(card);
   const url = cardUrl(card);
-  const base = {
-    id: `write:${card.id}`,
-    label: cardFork(card),
-    ...(url ? { url } : {}),
-    joint: "One write asked for",
-  };
+  const said = (...words: readonly string[]) => [cardFork(card), ...words].join(" · ");
+  const line = { id: `write:${card.id}`, ...(url ? { url } : {}) };
+  const asks = merge ? `Merge ${subject}` : "Run Sync Template";
   const merged = card.outcome?.mergedAt;
   switch (card.state) {
     case "pending":
       return {
-        ...base,
+        ...line,
         icon: "question",
         tone: "warn",
-        value: merge ? `Merge ${subject}` : "Run Sync Template",
-        sub: ["Into main", ...cardFacts(card).filter((word) => word.includes("checks"))].join(
-          " · ",
-        ),
+        value: asks,
+        detail: said("into main", ...cardFacts(card).filter((word) => word.includes("checks"))),
         mark: { words: "Waiting for you", tone: "warning" },
       };
     case "applied":
       return {
-        ...base,
+        ...line,
         icon: "ok",
         tone: "ok",
         value: merge ? `${subject} merged` : "Sync Template ran",
-        sub: merged === undefined ? "Into main" : `Into main · ${facts.clock(merged)}`,
+        detail: said("into main", ...(merged === undefined ? [] : [clock(merged)])),
       };
     case "declined":
       return {
-        ...base,
+        ...line,
         icon: "pull",
         tone: "off",
         value: merge ? `${subject} still open` : "Sync Template not run",
-        sub: "You declined",
+        detail: said("you declined"),
       };
     default: {
       const settled =
         card.state === "approved" || card.state === "waiting" || card.state === "executing";
       return {
-        ...base,
+        ...line,
         icon: settled ? "pull" : "alert",
         tone: settled ? "work" : "warn",
-        value: merge ? `Merge ${subject}` : "Run Sync Template",
-        sub:
+        value: asks,
+        detail: said(
           card.outcome?.reason ??
-          (settled ? "Approved · not confirmed yet" : "Its outcome is not known"),
+            (settled ? "approved · not confirmed yet" : "its outcome is not known"),
+        ),
       };
     }
   }
 }
 
-/** The rail: where the thread works, from the code it reads to the request it opens. */
-export function threadStations(facts: PlaceFacts): RailStation[] {
-  const writes = facts.journey.writes.map((card) => writeStation(facts, card));
+/** The rail: where the thread works, from the code it reads to the request it opens, a line each. */
+export function threadRail(facts: PlaceFacts, now: number): RailLine[] {
+  const writes = facts.journey.writes.map((card) => writeLine(facts, card));
   if (facts.scope === "program")
     return [
       {
         id: "program",
         icon: "layers",
         tone: "fork",
-        label: "Every fork · GitHub and GitLab",
-        value: "No local code",
-        sub: "Reads the sweep. Writes go through approvals.",
+        value: "Every fork",
+        note: "no local code",
+        detail: "Reads the sweep. Writes go through approvals.",
         ...(facts.live ? { mark: here(facts, "Reading") } : {}),
       },
       ...writes,
     ];
   const landing = branchOf(facts.thread.landsIn);
-  return [...(landing ? branchedStations(facts, landing) : askingStations(facts)), ...writes];
+  return [...(landing ? branchedLines(facts, landing, now) : askingLines(facts)), ...writes];
 }
 
 export type LandingAction =

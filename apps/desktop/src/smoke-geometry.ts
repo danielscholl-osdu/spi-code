@@ -364,12 +364,14 @@ export function assertSmokeGeometry(
         labels.push(String(target.label));
       }
       assert.equal(
-        labels.filter((label) => label === "Toggle sidebar").length,
+        labels.filter((label) => /^(?:Toggle sidebar$|Show sidebar · )/u.test(label)).length,
         1,
         "Top row needs one sidebar toggle",
       );
       assert.equal(
-        labels.filter((label) => /^(?:Thread details$|Side panel: )/u.test(label)).length,
+        labels.filter((label) =>
+          /^(?:(?:Show|Hide) thread card(?: · .+)?$|Side panel: )/u.test(label),
+        ).length,
         0,
         "Top row must have no right-panel toggle outside a thread",
       );

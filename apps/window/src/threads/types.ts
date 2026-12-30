@@ -261,6 +261,10 @@ export interface RowActions {
   onSources?: (() => void) | undefined;
   onAgent?: ((agentId: string) => void) | undefined;
   onPlace?: ((place: StepPlace) => void) | undefined;
+  /** Opens the thread card on what runs. */
+  onJobCard?: (() => void) | undefined;
+  /** Opens a job's log, or the checks its wait kept. */
+  onJobTab?: ((tab: `log:${string}` | `checks:${string}`) => void) | undefined;
   /** The way on from the last answer. */
   continueIn?: ReactNode;
 }

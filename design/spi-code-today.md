@@ -193,11 +193,14 @@ Where a thread nests is a display rule. It never changes the thread's scope or w
 
 A thread row's second line says where the thread stands, and there is none when it has nothing to say. Under Today a Template or Stack thread, and under Upstream any thread, starts that line with its scope.
 
+- While a job runs the line leads with it, in the work colour: "Running spi test legal", or "Waiting on checks" for a wait. A command is named before a wait. Failed checks follow in the error colour: "Running spi test legal · 1 failed". The scope moves to the hover, which has the whole of it, so what runs is never the part cut off.
+- With nothing running, failed checks on the thread's open request lead in the error colour: "PR #132 · 1 check failed".
+
 ### Folding a group
 
 Today, Upstream, each service and Other threads are groups. Clicking a group's row opens its page and unfolds it; clicking the open group's row again folds it. There is no chevron.
 
-Folded, a group still shows each thread that is Waiting, Working, Waiting on a job, Failed or Can't be read, a Done or Stopped thread while it is unread, and the thread open in the centre or focused by the keyboard, so a thread cannot vanish when its turn finishes. It hides read Done and Stopped threads and new threads with no turn yet.
+Folded, a group still shows each thread that is Waiting, Working, running a job, Failed or Can't be read, a Done or Stopped thread while it is unread, and the thread open in the centre or focused by the keyboard, so a thread cannot vanish when its turn finishes. It hides read Done and Stopped threads and new threads with no turn yet.
 
 ## Starting a thread
 
@@ -219,7 +222,7 @@ The word is "thread", never "chat". A sidebar thread row draws one mark at its r
 | Waiting | Waiting on you | amber !, "Needs approval" |
 | Failed | Open, last turn failed | red ✕ |
 | Working | Working | spinner |
-| Waiting on a job | A job runs between turns | its age; the second line reads Waiting on a job |
+| Running or Waiting on checks | A job runs between turns | its age; the second line says what runs |
 | Done | Open, last turn completed | dot until read, then its age |
 | Stopped | Open, last turn stopped or cancelled | dot until read, then its age |
 | (none) | Open, no turn yet | its age |

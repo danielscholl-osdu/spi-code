@@ -40,7 +40,7 @@ Top to bottom: its part of the top row; Find or ask (⌘K) with the New thread b
 
 - The footer is 44 px tall: the gear at its start and the sweep at its end. The gear opens Settings, and carries a dot only when Readiness is known to need the operator: amber, or red when a tool failed.
 - The notice slot above the footer holds one band. A pin's "Unpinned partition · Undo" keeps the slot for its 8 s; a ready update's band waits until Undo clears, and is neither lost nor stacked beside it. While the sidebar is out of sight the Undo notice shows at the window's bottom left instead.
-- While the sidebar is hidden or off-canvas its toggle carries one dot: error when an Interrupt is open, a sidebar mark is error or the sweep failed; otherwise warning when a mark or the sweep is warning. Error wins. An unread sweep adds nothing. The dot reads only what the sidebar itself would show.
+- While the sidebar is hidden or off-canvas its toggle carries one dot: error when an Interrupt is open, a sidebar mark is error or the sweep failed; otherwise warning when a mark or the sweep is warning; otherwise work while a thread's job runs. Error wins, then warning. While jobs run the toggle's name counts them, so the dot is never the only sign. An unread sweep adds nothing. The dot reads only what the sidebar itself would show.
 
 ## The footer sweep
 

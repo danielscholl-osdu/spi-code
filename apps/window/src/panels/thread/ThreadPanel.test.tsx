@@ -911,7 +911,7 @@ describe("Changes and the changes bar", () => {
   });
 
   it.each([
-    ["finished", "open", "Push to PR #42", "Create draft PR…", "merged or closed"],
+    ["finished", "open", "Push to PR #42", "Create draft PR…", "closed"],
     ["open", "merged or closed", "Create draft PR…", "Push to PR #42", "open"],
   ])("takes a request a later sweep read as %s over the forge's answer", async (...row) => {
     const [state, answered, before, after, swept] = row;
@@ -938,14 +938,13 @@ describe("Changes and the changes bar", () => {
       await act(async () => watchStore.setState({ snapshot: { cursor: body.cursor, body } }));
     };
     await sweep(-1);
-    expect(shell.layout.textContent).toContain(`Into main · ${answered}`);
-    expect(shell.layout.textContent).not.toContain(`${answered} at the last sweep`);
+    expect(shell.layout.textContent).toContain(`into main · ${answered}`);
     await act(async () => button(bar(shell), before).click());
     expect(shell.$(".thread-confirm") !== null).toBe(state === "open");
     await sweep(1);
     expect(shell.$(".thread-confirm")).toBeNull();
     button(bar(shell), after);
-    expect(shell.layout.textContent).toContain(`Into main · ${swept} at the last sweep`);
+    expect(shell.layout.textContent).toContain(`into main · ${swept}`);
     const asked = (request: string) => shell.posted().filter(({ type }) => type === request);
     expect(asked("thread.publication")).toHaveLength(1);
     if (state === "finished") await press1(shell, after);

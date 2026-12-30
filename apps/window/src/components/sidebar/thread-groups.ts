@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { filesWords, threadRequestName } from "@spi-code/contracts";
+import { filesWords, type JobNamed, sidebarJobWords, threadRequestName } from "@spi-code/contracts";
 import { PROGRAM, scopeLabel } from "../../threads/scopes.js";
 import type { ThreadSummary } from "../../threads/store.js";
 import { isServiceScope } from "./service-rows.js";
@@ -53,40 +53,74 @@ export interface ThreadReads {
   files?: number | undefined;
   /** What the newest sweep says of its request. */
   request?: "draft" | "open" | "finished" | undefined;
+  /** How many of its request's checks failed, as last read. */
+  failed?: number | undefined;
+  /** The work that runs, where the window has it by name. */
+  jobs?: readonly JobNamed[] | undefined;
+}
+
+/** A row's second line, what is wrong apart from the rest, and the whole of it for a hover. */
+export interface ThreadState {
+  words: string;
+  tone?: "work" | "error";
+  /** Follows the words, in the error tone. */
+  failed?: string;
+  title?: string;
 }
 
 /** The row's second line: what state the thread is in, or nothing. */
 export function threadState(
   thread: ThreadSummary,
-  { files, request: swept }: ThreadReads,
-): string | undefined {
-  if (thread.status === "Waiting on you") return "Needs approval";
-  if (thread.status === "Waiting on a job") return thread.status;
-  if (thread.agents) return `${thread.agents} ${thread.agents === 1 ? "agent" : "agents"}`;
-  if (thread.codeNotCopied) return "Sweep only";
+  { files, request: swept, failed: count, jobs }: ThreadReads,
+): ThreadState | undefined {
+  if (thread.status === "Waiting on you") return { words: "Needs approval" };
   const { request, landsIn, pushedHead } = thread.thread;
-  const changed = files ? `${filesWords(files)} changed` : undefined;
+  const failed = request && swept !== "finished" && count ? count : undefined;
+  const checks = failed && `${failed} ${failed === 1 ? "check" : "checks"} failed`;
+  if (thread.jobRunning || thread.status === "Waiting on a job") {
+    const words = sidebarJobWords(jobs);
+    return {
+      words,
+      tone: "work",
+      ...(failed && request
+        ? {
+            failed: `${failed} failed`,
+            title: `${words} · ${threadRequestName(request)}: ${checks}`,
+          }
+        : {}),
+    };
+  }
+  if (thread.agents)
+    return { words: `${thread.agents} ${thread.agents === 1 ? "agent" : "agents"}` };
+  if (thread.codeNotCopied) return { words: "Sweep only" };
+  const changed = files ? { words: `${filesWords(files)} changed` } : undefined;
   const startedFrom = landsIn?.target === "request";
+  if (request && checks)
+    return { words: `${threadRequestName(request)} · ${checks}`, tone: "error" };
   if (changed && startedFrom && !pushedHead) return changed;
   if (request) {
-    // SPI Code opens drafts only; a thread started from a request found it open.
-    const state = swept ?? (startedFrom ? "open" : "draft");
+    // A record with no draft field is a draft SPI Code opened, or an open request it started from.
+    const state = swept ?? ((request.draft ?? !startedFrom) ? "draft" : "open");
     const word = { draft: "Draft", open: "Open", finished: "Finished" }[state];
-    return `${threadRequestName(request)} · ${word}`;
+    return { words: `${threadRequestName(request)} · ${word}` };
   }
   return changed;
 }
 
-/** The second line with the scope ahead of it where the group doesn't already say it. */
+/** The second line with the scope where the group doesn't already say it: last on a row that runs. */
 export function threadSub(
   thread: ThreadSummary,
   group: ThreadGroup,
   reads: ThreadReads = {},
-): string {
+): ThreadState | undefined {
   const { scope } = thread.thread;
   const said =
     group.startsWith("service/") || (group === "today" && scope === PROGRAM)
       ? undefined
       : scopeLabel(scope);
-  return [said, threadState(thread, reads)].filter((words) => words !== undefined).join(" · ");
+  const state = threadState(thread, reads);
+  if (!said) return state;
+  if (!state) return { words: said };
+  if (state.tone !== "work") return { ...state, words: `${said} · ${state.words}` };
+  return { ...state, title: `${state.title ?? state.words} · ${said}` };
 }

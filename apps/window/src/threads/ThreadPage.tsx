@@ -1,7 +1,17 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type AccessMode, changeCounts } from "@spi-code/contracts";
+import {
+  type AccessMode,
+  changeCounts,
+  chipJobs,
+  type JobSummary,
+  jobNews,
+  nowJobs,
+  requestHead,
+  runningJobs,
+  runningWords,
+} from "@spi-code/contracts";
 import {
   type RefObject,
   useCallback,
@@ -29,8 +39,10 @@ import { ContinueIn } from "./ContinueIn.js";
 import { threadCards } from "./cards.js";
 import { drawnRequests, finishedRequests } from "./drawn-requests.js";
 import { threadEntries } from "./entries.js";
+import { JobChip } from "./JobChip.js";
+import { jobClock } from "./JobRow.js";
 import { ledgerJobs } from "./jobs.js";
-import { jobsStore } from "./jobs-store.js";
+import { jobKey, jobsStore } from "./jobs-store.js";
 import { canBranch, draftLanding, threadLanding } from "./lands-in.js";
 import { useModelPrefs } from "./model-prefs.js";
 import { catalogModels, displayedChoice, FUSION_START } from "./models.js";
@@ -39,13 +51,14 @@ import { PlanDock } from "./PlanDock.js";
 import { openScopePicker } from "./picker.js";
 import { requestLinks, resolveRequest } from "./request-links.js";
 import { ALL_SERVICES, canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
-import { type Draft, NEW_THREAD, threadChoice, threadStore } from "./store.js";
+import { type Draft, NEW_THREAD, type ThreadSummary, threadChoice, threadStore } from "./store.js";
 import { suggestions } from "./suggestions.js";
 import { type SideTab, sideOf, surfaceStore } from "./surface-store.js";
 import { scopeHead, ThreadCard } from "./ThreadCard.js";
 import { ThreadButtons, ThreadTitle } from "./ThreadHeader.js";
 import { ThreadView } from "./ThreadView.js";
 import type { ContextChip, RowActions } from "./types.js";
+import { jobLines, useJobs } from "./use-jobs.js";
 import { usePlaceFacts } from "./usePlaceFacts.js";
 import { usePlaces } from "./usePlaces.js";
 
@@ -224,8 +237,8 @@ function DraftPage() {
 }
 
 const NONE_OPENED: ReadonlySet<string> = new Set();
-/** The least width the conversation keeps beside the docked card: its 600 px, the card and the gaps. */
-const DOCKS_FROM = 600 + 320 + 12 + 32 + 32;
+/** The least width the conversation keeps beside the docked card: its 576 px, the card and the gaps. */
+const DOCKS_FROM = 576 + 344 + 12 + 32 + 32;
 
 /** The width of the element the conversation fills; undefined until it is measured. */
 function useWidth(ref: RefObject<HTMLElement | null>) {
@@ -280,6 +293,26 @@ function useSeen(id: string) {
   }, [events, id, open, summary]);
 }
 
+/** What a screen reader hears of the thread's jobs: each start and each ending, once. */
+function useJobNews(jobs: readonly JobSummary[] | undefined): string {
+  const [said, setSaid] = useState("");
+  const heard = useRef(jobs);
+  useEffect(() => {
+    const before = heard.current;
+    heard.current = jobs;
+    const news = before && jobs ? jobNews(before, jobs, jobClock) : [];
+    if (news.length) setSaid(news.join(". "));
+  }, [jobs]);
+  return said;
+}
+
+/** The thread as listed, or as last listed while the host that listed it is away. */
+function useLastSummary(id: string, summary: ThreadSummary | undefined, away: boolean) {
+  const seen = useRef<ThreadSummary>(undefined);
+  if (summary) seen.current = { ...summary, status: "Open" };
+  return summary ?? (away && seen.current?.id === id ? seen.current : undefined);
+}
+
 function Conversation({ id }: { id: string }) {
   const state = useStore(threadStore);
   // Words the composer takes are lost if the operator then leaves this thread.
@@ -289,6 +322,7 @@ function Conversation({ id }: { id: string }) {
   const cardKept = useStore(surfaceStore, (surfaces) => surfaces.cards[id]);
   const openedAgents = useStore(surfaceStore, (surfaces) => surfaces.opened[id]) ?? NONE_OPENED;
   const summary = state.threads?.find((thread) => thread.id === id);
+  const carded = useLastSummary(id, summary, state.threads === null);
   const events = state.events[id];
   const scope = summary?.thread.scope;
   const status = summary?.status ?? NOT_KNOWN;
@@ -342,7 +376,8 @@ function Conversation({ id }: { id: string }) {
     [events],
   );
   const working = busy && summary !== undefined;
-  const listed = useStore(jobsStore, (jobs) => jobs.lists[id]);
+  const { jobs, lost } = useJobs(id);
+  const news = useJobNews(jobs);
   /** A turn that ends, even into a queued turn, or a job the host says ended, may change the list. */
   const ends = useMemo(
     () =>
@@ -352,7 +387,7 @@ function Conversation({ id }: { id: string }) {
   const live =
     working ||
     status === "Waiting on a job" ||
-    (listed?.some(({ state }) => state !== "ended") ?? false);
+    (jobs?.some(({ state }) => state !== "ended") ?? false);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a turn that ends may leave a job no call drew.
   useEffect(() => {
     jobsStore.getState().read(id);
@@ -369,12 +404,12 @@ function Conversation({ id }: { id: string }) {
           ? entries
           : entries.filter((entry) => entry.kind !== "turn" || entry.state !== "running"),
         id,
-        listed,
+        jobs,
       ),
-    [summary, entries, id, listed],
+    [summary, entries, id, jobs],
   );
   const asking = approvals.length > 0 || cards.length > 0;
-  const facts = usePlaceFacts(id, summary, events, working, body);
+  const facts = usePlaceFacts(id, carded, events, working, body);
   const agents = useMemo(() => threadAgents(events), [events]);
 
   const known = useMemo(
@@ -394,18 +429,47 @@ function Conversation({ id }: { id: string }) {
   const width = useWidth(area);
   const docked = width === undefined || width >= DOCKS_FROM;
   const [floats, setFloats] = useState(false);
-  const cardOpen = summary !== undefined && (docked ? cardKept !== false : floats);
+  const cardOpen = carded !== undefined && (docked ? cardKept !== false : floats);
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new width or an opened panel closes a floating card.
   useEffect(() => setFloats(false), [width, side.open]);
+  /** What opened the card, which takes focus back when it closes. */
+  const opener = useRef<Element | null>(null);
+  const [toNow, setToNow] = useState(0);
+  const setCard = useCallback(
+    (open: boolean) => {
+      if (docked) surfaceStore.getState().setCard(id, open);
+      else setFloats(open);
+    },
+    [docked, id],
+  );
+  const closing = useRef(false);
   const closeCard = useCallback(() => {
-    if (docked) surfaceStore.getState().setCard(id, false);
-    else setFloats(false);
-    document.querySelector<HTMLElement>('[aria-controls="thread-card"]')?.focus();
-  }, [docked, id]);
+    closing.current = true;
+    setToNow(0);
+    setCard(false);
+  }, [setCard]);
+  // After the card has gone, so the chip that opened it is drawn again to take focus.
+  useEffect(() => {
+    if (cardOpen || !closing.current) return;
+    closing.current = false;
+    const button = document.querySelector('[aria-controls="thread-card"]');
+    const back = opener.current?.isConnected
+      ? opener.current
+      : (area.current?.querySelector(".job-chip") ?? button);
+    if (back instanceof HTMLElement) back.focus();
+  }, [cardOpen]);
   const flipCard = useCallback(() => {
-    if (!docked) setFloats(!cardOpen);
-    else surfaceStore.getState().setCard(id, !cardOpen);
-  }, [docked, cardOpen, id]);
+    opener.current = document.querySelector('[aria-controls="thread-card"]');
+    setToNow(0);
+    setCard(!cardOpen);
+  }, [cardOpen, setCard]);
+  const showJobs = useCallback(() => {
+    if (!cardOpen) {
+      opener.current = document.activeElement === document.body ? null : document.activeElement;
+      setCard(true);
+    }
+    setToNow((count) => count + 1);
+  }, [cardOpen, setCard]);
   const first: SideTab =
     side.active ??
     (agents.length ? "agents" : facts && changeCounts(facts.changes) ? "changes" : "sources");
@@ -427,11 +491,31 @@ function Conversation({ id }: { id: string }) {
     onSources: () => showSide("sources"),
     onAgent: (agentId) => showSide(`agent:${agentId}`),
     onPlace: (place) => openPlace(id, place),
+    onJobCard: showJobs,
+    onJobTab: showSide,
     continueIn:
       summary && scope === PROGRAM && !working && !asking && events ? (
         <ContinueIn thread={summary} events={events} />
       ) : undefined,
   };
+  const request = facts?.thread.request;
+  const own =
+    request?.forge === "github"
+      ? { repository: request.repository, number: request.requestNumber }
+      : undefined;
+  const head = facts && requestHead(facts);
+  const now = nowJobs(jobs ?? [], own && head ? { ...own, head } : undefined);
+  const lines = useStore(jobLines, (state) => state.shown);
+  const chip = lost
+    ? []
+    : chipJobs(jobs, {
+        card: cardOpen,
+        tab: side.open ? side.active : undefined,
+        lines: new Set(
+          (jobs ?? []).map(({ jobId }) => jobId).filter((job) => lines.has(jobKey(id, job))),
+        ),
+      });
+  const runs = lost ? undefined : runningWords(runningJobs(jobs));
   const held = state.chips[id];
   const landing = state.landing[id];
   const changed = facts && (changeCounts(facts.changes)?.files ?? 0) > 0;
@@ -440,10 +524,11 @@ function Conversation({ id }: { id: string }) {
     <>
       <PaneTitle
         end={
-          summary && (
+          carded && (
             <ThreadButtons
               cardOpen={cardOpen}
               dot={!cardOpen && (changed || agents.some((agent) => agentAsks(agent, openedAgents)))}
+              runs={runs}
               sideOpen={side.open}
               sideOpens={side.tabs.length ? "open tabs" : first}
               onCard={flipCard}
@@ -469,6 +554,9 @@ function Conversation({ id }: { id: string }) {
         />
       </PaneTitle>
       <div ref={area} className="thread-area">
+        <p className="visually-hidden" role="status">
+          {news}
+        </p>
         <ThreadView
           {...models}
           entries={shown}
@@ -532,6 +620,7 @@ function Conversation({ id }: { id: string }) {
                 }
                 onOpenLink={openLink}
               />
+              <JobChip jobs={chip} onCard={showJobs} />
               {summary && facts && (
                 <ChangesDock
                   id={id}
@@ -548,7 +637,7 @@ function Conversation({ id }: { id: string }) {
             cardOpen &&
             facts && (
               <ThreadCard
-                summary={summary}
+                summary={carded}
                 threads={state.threads ?? []}
                 facts={facts}
                 body={body}
@@ -560,6 +649,8 @@ function Conversation({ id }: { id: string }) {
                     : undefined
                 }
                 docked={docked}
+                now={{ jobs: now, lost, working, own, onOpen: showSide }}
+                toNow={toNow}
                 onClose={closeCard}
                 onAction={(action) => {
                   if (action === "readiness") openReadiness();

@@ -414,7 +414,11 @@ it("requires one sidebar toggle and no right-panel toggle outside a thread", () 
   expect(() =>
     assertSmokeGeometry({ ...drag, targets: [sidebarToggle, sidebarToggle, titleControl] }),
   ).toThrow("one sidebar toggle");
-  for (const label of ["Thread details", "Side panel: sources"]) {
+  for (const label of [
+    "Hide thread card",
+    "Show thread card · spi test legal running",
+    "Side panel: sources",
+  ]) {
     expect(() =>
       assertSmokeGeometry({
         ...drag,

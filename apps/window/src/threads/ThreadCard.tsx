@@ -2,21 +2,25 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  type ChangeCounts,
+  type ChecksLine,
   filesWords,
   type PlaceFacts,
-  type RailStation,
+  type RailLine,
+  type RailPlace,
   type StationAction,
   type StationIcon,
   type ThreadAgent,
-  threadStations,
+  threadRail,
   type ViewSnapshot,
 } from "@spi-code/contracts";
-import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { navigate, type Route, routeHash } from "../app/navigation.js";
 import { useNow } from "../components/evidence/useNow.js";
 import { age } from "../components/evidence/words.js";
 import { Icon, type IconName } from "../components/icons/Icon.js";
 import { agentsWords, cardAgents } from "./agents.js";
+import { NowBlock, type NowBlockProps } from "./NowBlock.js";
 import { Spinner } from "./parts.js";
 import { ALL_SERVICES, PLACE_SCOPES, PROGRAM, scopeIcon } from "./scopes.js";
 import type { ThreadSummary } from "./store.js";
@@ -29,6 +33,7 @@ const STATION_ICONS: Record<StationIcon, IconName> = {
   gitlab: "gitlab",
   branch: "branch",
   pull: "pr",
+  push: "arrowUp",
   alert: "alert",
   layers: "layers",
   ok: "tick",
@@ -45,116 +50,245 @@ const SQUARES = 5;
 /** How many of five squares are green: the added share, never none of a side that changed. */
 function greens(added: number, removed: number): number {
   if (added + removed === 0) return 0;
-  const share = Math.round((added / (added + removed)) * SQUARES);
+  const share = Math.floor((added / (added + removed)) * SQUARES);
   return Math.min(removed ? SQUARES - 1 : SQUARES, Math.max(added ? 1 : 0, share));
 }
 
-function Diff({
-  changes: { files, added, removed },
-  onOpen,
-}: {
-  changes: NonNullable<RailStation["changes"]>;
-  onOpen(): void;
-}) {
+function DiffBar({ changes, onOpen }: { changes: ChangeCounts; onOpen(): void }) {
+  const { files, added, removed } = changes;
   const green = greens(added, removed);
+  const words = `${filesWords(files)} changed, ${added} added, ${removed} removed`;
   return (
-    <button type="button" className="thread-line rail-diff" onClick={onOpen}>
-      <ins>+{added}</ins>
-      <del>−{removed}</del>
-      <span className="rail-squares" aria-hidden="true">
-        {Array.from({ length: SQUARES }, (_, at) => (
-          // biome-ignore lint/suspicious/noArrayIndexKey: five squares, never reordered.
-          <i key={at} data-on={at < green ? "added" : added + removed ? "removed" : undefined} />
-        ))}
-      </span>
-      <span className="rail-muted">{filesWords(files)} ›</span>
+    <button
+      type="button"
+      className="thread-quiet rail-diff"
+      aria-label={`Changes: ${words}`}
+      title={`+${added} −${removed} · ${filesWords(files)}`}
+      onClick={onOpen}
+    >
+      {Array.from({ length: SQUARES }, (_, at) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: five squares, never reordered.
+        <i key={at} data-on={at < green ? "added" : added + removed ? "removed" : undefined} />
+      ))}
     </button>
   );
 }
 
-function Rail({
-  stations,
-  label,
+const CHECK_MARKS: Readonly<Record<Exclude<ChecksLine["mark"], "spin" | undefined>, IconName>> = {
+  passed: "tick",
+  failed: "circleX",
+  unread: "alert",
+  waiting: "ring",
+};
+
+type OpenLink = (url: string) => void;
+function Out({
+  url,
+  className,
+  dim,
+  onOpen,
+  children,
+}: {
+  url: string;
+  className: string;
+  dim?: true | undefined;
+  onOpen: OpenLink;
+  children: ReactNode;
+}) {
+  return (
+    <a
+      className={className}
+      data-dim={dim}
+      href={url}
+      title={url}
+      onClick={(event) => {
+        event.preventDefault();
+        onOpen(url);
+      }}
+    >
+      {children} <span aria-hidden="true">↗</span>
+    </a>
+  );
+}
+
+function Checks({ checks, onOpen }: { checks: ChecksLine; onOpen: OpenLink }) {
+  const { tone, mark, lead, rest, failed, more } = checks;
+  return (
+    <div className="rail-checks" data-tone={tone}>
+      <p>
+        <span className="rail-check-mark" aria-hidden="true">
+          {mark === "spin" ? (
+            <Spinner size={12} />
+          ) : (
+            mark && <Icon name={CHECK_MARKS[mark]} size={12} stroke={2} />
+          )}
+        </span>
+        <span>
+          <span className="rail-lead">{lead}</span>
+          {rest && ` · ${rest}`}
+        </span>
+      </p>
+      {failed.map(({ name, url }, at) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: two checks may share a name.
+        <p key={at}>
+          <span className="rail-check-mark" data-failed="">
+            <Icon name="circleX" size={12} stroke={2} />
+          </span>
+          <Out className="rail-check" url={url} onOpen={onOpen}>
+            {name}
+          </Out>
+        </p>
+      ))}
+      {more && (
+        <p>
+          <span className="rail-check-mark" />
+          <Out className="rail-more" url={more.url} onOpen={onOpen}>
+            +{more.count} more
+          </Out>
+        </p>
+      )}
+    </div>
+  );
+}
+
+function Places({ places, onOpen }: { places: readonly RailPlace[]; onOpen: OpenLink }) {
+  return (
+    <div className="rail-places">
+      {places.map(({ id, label, value, url, sub }) => (
+        <div key={id}>
+          <span className="rail-muted">{label}</span>
+          {url ? (
+            <Out className="rail-place" url={url} onOpen={onOpen}>
+              {value}
+            </Out>
+          ) : (
+            <span className="rail-muted">{value}</span>
+          )}
+          {sub && <span className="rail-muted">{sub}</span>}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RailTile({ line }: { line: RailLine }) {
+  const { icon, tone, mark } = line;
+  if (line.opens)
+    return (
+      <span className="rail-pair" aria-hidden="true">
+        <span className="rail-tile" data-tone="upstream">
+          <Icon name="gitlab" size={9} />
+        </span>
+        <span className="rail-tile">
+          <Icon name="github" size={9} />
+        </span>
+      </span>
+    );
+  return (
+    <span className="rail-tile" data-tone={tone} data-mark={mark?.tone}>
+      <Icon name={STATION_ICONS[icon]} size={13} />
+    </span>
+  );
+}
+
+function Line({
+  line,
   onAction,
   onChanges,
   onOpenLink,
 }: {
-  stations: readonly RailStation[];
-  label: string;
+  line: RailLine;
   onAction(action: StationAction): void;
   onChanges(): void;
-  onOpenLink(url: string): void;
+  onOpenLink: OpenLink;
 }) {
+  const [open, setOpen] = useState(false);
+  const { value, to, url, dim, note, detail, mark, changes, actions, checks, opens } = line;
   return (
-    <section className="rail" aria-label={label}>
-      {stations.map((station, at) => {
-        const next = stations[at + 1];
-        const { url, mark, changes } = station;
-        return (
-          <Fragment key={station.id}>
-            {at > 0 && station.joint && (
-              <>
-                <span
-                  className="rail-line rail-line--joint"
-                  data-dashed={station.dashed}
-                  aria-hidden="true"
-                />
-                <span className="rail-joint">{station.joint}</span>
-              </>
-            )}
-            <span className="rail-side">
-              <span className="rail-tile" data-tone={station.tone} data-mark={mark?.tone}>
-                <Icon name={STATION_ICONS[station.icon]} size={15} />
-              </span>
-              {next && <span className="rail-line" data-dashed={next.dashed} aria-hidden="true" />}
+    <div className="rail-entry" data-line={line.id}>
+      <RailTile line={line} />
+      <div className="rail-body">
+        {opens ? (
+          <button
+            type="button"
+            className="thread-quiet rail-line rail-fold"
+            aria-expanded={open}
+            title={opens.map((place) => place.value).join(" → ")}
+            onClick={() => setOpen(!open)}
+          >
+            <span className="rail-value">{value}</span>
+            <span className="rail-muted" aria-hidden="true">
+              →
             </span>
-            <div className="rail-station" data-station={station.id}>
-              <span className="rail-label">
-                {station.label}
-                {mark && (
-                  <span className="rail-mark" data-tone={mark.tone}>
-                    {mark.spin && <Spinner size={11} />}
-                    {mark.words}
-                  </span>
-                )}
+            <span className="visually-hidden">into</span>
+            <span className="rail-value rail-value--gives">{to}</span>
+            {note && <span className="rail-note">· {note}</span>}
+            <Icon name="chevD" size={12} />
+          </button>
+        ) : (
+          <div className="rail-line">
+            {url ? (
+              <Out className="rail-value rail-value--gives" url={url} dim={dim} onOpen={onOpenLink}>
+                {value}
+              </Out>
+            ) : (
+              <span
+                className="rail-value rail-value--gives"
+                data-dim={dim}
+                title={line.id === "branch" ? value : undefined}
+              >
+                {value}
               </span>
-              {url ? (
-                <a
-                  className="rail-value"
-                  href={url}
-                  title={url}
-                  onClick={(event) => {
-                    event.preventDefault();
-                    onOpenLink(url);
-                  }}
-                >
-                  {station.value} <span aria-hidden="true">↗</span>
-                </a>
-              ) : (
-                <span className="rail-value" data-off={station.tone === "off" || undefined}>
-                  {station.value}
-                </span>
-              )}
-              {station.sub && <span className="rail-sub">{station.sub}</span>}
-              {changes && <Diff changes={changes} onOpen={onChanges} />}
-              {station.actions && (
-                <span className="rail-actions">
-                  {station.actions.map((action) => (
-                    <button
-                      key={action}
-                      type="button"
-                      className="thread-btn"
-                      onClick={() => onAction(action)}
-                    >
-                      {ACTION_WORDS[action]}
-                    </button>
-                  ))}
-                </span>
-              )}
-            </div>
-          </Fragment>
-        );
-      })}
+            )}
+            {mark && (
+              <span className="rail-mark" data-tone={mark.tone}>
+                {mark.spin && <Spinner size={10} />}
+                {mark.words}
+              </span>
+            )}
+            {note && (
+              <span className="rail-note" data-long={dim && url ? "" : undefined}>
+                · {note}
+              </span>
+            )}
+            {changes && <DiffBar changes={changes} onOpen={onChanges} />}
+          </div>
+        )}
+        {open && opens && <Places places={opens} onOpen={onOpenLink} />}
+        {detail && <p className="rail-detail">{detail}</p>}
+        {checks && <Checks checks={checks} onOpen={onOpenLink} />}
+        {actions && (
+          <span className="rail-actions">
+            {actions.map((action) => (
+              <button
+                key={action}
+                type="button"
+                className="thread-btn"
+                onClick={() => onAction(action)}
+              >
+                {ACTION_WORDS[action]}
+              </button>
+            ))}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Rail({
+  facts,
+  ...rest
+}: { facts: PlaceFacts } & Omit<Parameters<typeof Line>[0], "line">) {
+  const now = useNow();
+  return (
+    <section
+      className="rail"
+      aria-label={facts.scope === "program" ? "What this thread can touch" : "Where Copilot works"}
+    >
+      {threadRail(facts, now).map((line) => (
+        <Line key={line.id} line={line} {...rest} />
+      ))}
     </section>
   );
 }
@@ -264,6 +398,9 @@ interface ThreadCardProps {
   /** The agent whose tab shows. */
   activeAgent?: string | undefined;
   docked: boolean;
+  now: NowBlockProps;
+  /** Changes when something asks for the now block, which then takes focus. */
+  toNow: number;
   onClose(): void;
   onAction(action: StationAction): void;
   onChanges(): void;
@@ -274,7 +411,7 @@ interface ThreadCardProps {
 
 /** Where the thread works, as one rail, with its agents under it. */
 export function ThreadCard(props: ThreadCardProps) {
-  const { summary, facts, agents, docked, onClose } = props;
+  const { summary, facts, agents, docked, toNow, onClose } = props;
   const [list, setList] = useState(false);
   const root = useRef<HTMLElement>(null);
   const head = scopeHead(summary.thread.scope, props.body);
@@ -291,6 +428,10 @@ export function ThreadCard(props: ThreadCardProps) {
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [docked, onClose]);
+  useEffect(() => {
+    if (toNow)
+      root.current?.querySelector<HTMLElement>(".now-block")?.focus({ preventScroll: true });
+  }, [toNow]);
   const row = (agent: ThreadAgent) => (
     <AgentLine
       key={agent.id}
@@ -351,22 +492,10 @@ export function ThreadCard(props: ThreadCardProps) {
             </span>
             <Icon name="chevR" size={14} />
           </a>
-          {!docked && (
-            <button
-              type="button"
-              className="thread-quiet card-close"
-              aria-label="Close thread details"
-              title="Close (Esc)"
-              onClick={onClose}
-            >
-              <Icon name="x" size={14} />
-            </button>
-          )}
         </div>
         <Lineage summary={summary} threads={props.threads} />
         <Rail
-          stations={threadStations(facts)}
-          label={facts.scope === "program" ? "What this thread can touch" : "Where Copilot works"}
+          facts={facts}
           onAction={props.onAction}
           onChanges={props.onChanges}
           onOpenLink={props.onOpenLink}
@@ -411,6 +540,21 @@ export function ThreadCard(props: ThreadCardProps) {
         role={docked ? "complementary" : "dialog"}
         data-docked={docked || undefined}
       >
+        {!docked && (
+          <div className="card-strip">
+            Thread card
+            <button
+              type="button"
+              className="thread-quiet"
+              aria-label="Close thread card"
+              title="Close (Esc)"
+              onClick={onClose}
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        )}
+        <NowBlock {...props.now} />
         {body}
       </aside>
     </>

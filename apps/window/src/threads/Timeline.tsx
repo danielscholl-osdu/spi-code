@@ -434,7 +434,9 @@ const estimate = (row: TimelineRow) => ESTIMATES[row.kind];
 const itemKey = (row: TimelineRow) => row.id;
 /** Steps of one stretch sit close; so do SPI Code's own lines. */
 const tight = (row: TimelineRow, next: TimelineRow | undefined) =>
-  next !== undefined && WORK.has(row.kind) && WORK.has(next.kind);
+  next !== undefined &&
+  WORK.has(next.kind) &&
+  (WORK.has(row.kind) || (row.kind === "turn" && next.kind === "job"));
 
 const NO_EVENTS: readonly ThreadWireEvent[] = [];
 const NO_ACTIONS: RowActions = {};
@@ -486,7 +488,7 @@ export function Timeline({
       case "call":
         return <StepRow row={row} open={toggled.has(row.id)} toggle={toggle} actions={actions} />;
       case "job":
-        return <JobRow row={row} open={toggled.has(row.id)} toggle={toggle} />;
+        return <JobRow row={row} working={running} actions={actions} />;
       case "agent":
         return <AgentRow row={row} actions={actions} />;
       case "notice":

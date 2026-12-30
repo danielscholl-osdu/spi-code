@@ -116,6 +116,34 @@ it("draws no dot for unread fields and sweep, but reports a stopped first sweep"
   expect(dot()).toBe("error");
 });
 
+it("dots the hidden toggle for running work and counts it, below what is wrong", async () => {
+  const thread = (id: string, jobRunning: boolean): ThreadSummary => ({
+    id,
+    thread: { scope: "legal", title: id },
+    status: jobRunning ? "Waiting on a job" : "Open",
+    sequence: 1,
+    updatedAt: Date.now(),
+    activeAt: Date.now(),
+    settledAt: null,
+    unread: false,
+    ...(jobRunning ? { jobRunning } : {}),
+  });
+  const button = () => container.querySelector('[aria-controls="app-sidebar"]');
+  const mark = () => button()?.querySelector(".sidebar-toggle-dot")?.getAttribute("data-tone");
+  threadStore.setState({ threads: [thread("t1", true), thread("t2", false)] });
+  await mount("off-canvas");
+  expect(button()?.getAttribute("aria-label")).toBe("Show sidebar · 1 job running");
+  expect(mark()).toBe("work");
+  await act(async () =>
+    threadStore.setState({ threads: [thread("t1", true), thread("t2", true)] }),
+  );
+  expect(button()?.getAttribute("aria-label")).toBe("Show sidebar · 2 jobs running");
+  await show(nov6);
+  expect(mark()).toBe("error");
+  await act(async () => threadStore.setState({ threads: [thread("t1", false)] }));
+  expect(button()?.getAttribute("aria-label")).toBe("Toggle sidebar");
+});
+
 type Prepare = (body: ViewSnapshot) => void;
 type Case = {
   body?: Prepare;

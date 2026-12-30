@@ -105,7 +105,7 @@ export function timelineRows(
     rows.push(...(notices as Notice[]), line);
     const answers = group.filter((item, at) => item.kind === "assistant" && !noted(group, at));
     for (const [at, item] of group.entries()) {
-      if (item.kind === "turn" || notices.includes(item)) continue;
+      if (item.kind === "turn" || item.kind === "job" || notices.includes(item)) continue;
       if (item.kind === "assistant") {
         if (noted(group, at)) {
           if (open) rows.push({ ...item, kind: "note" });
@@ -121,6 +121,7 @@ export function timelineRows(
         if (open) rows.push(item);
       } else rows.push(item);
     }
+    rows.push(...group.filter((item) => item.kind === "job"));
     index = end;
   }
   return rows;

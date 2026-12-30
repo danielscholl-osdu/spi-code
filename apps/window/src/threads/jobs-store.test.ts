@@ -144,7 +144,7 @@ it("reads a log a page at a time from where the last page ended", () => {
 });
 
 it("claims nothing runs once the host has gone away, and reads again when it is back", () => {
-  const { store, posted, list } = host();
+  const { store, posted, list, reads } = host();
   store.getState().read("t1");
   list([running]);
   store.getState().stop("t1", "j1");
@@ -158,6 +158,7 @@ it("claims nothing runs once the host has gone away, and reads again when it is 
     }),
   );
   expect(store.getState().lists).toEqual({});
+  expect(store.getState().known).toEqual({ t1: [running] });
   expect(store.getState().stopping).toEqual({});
   store.getState().read("t1");
   list([running]);
@@ -171,6 +172,7 @@ it("claims nothing runs once the host has gone away, and reads again when it is 
     }),
   );
   expect(posted.at(-1)?.type).toBe("thread.jobs");
+  expect(reads()).toBe(3);
   expect(store.getState().lists).toEqual({});
 });
 

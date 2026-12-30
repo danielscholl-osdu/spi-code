@@ -67,6 +67,7 @@ import { SECURITY_GROUP, withServiceLists } from "./smoke-service-lists.js";
 import { withSmokeServiceRuns } from "./smoke-service-runs.js";
 import { captureSidebarPins, UNMARKED_SERVICE } from "./smoke-sidebar.js";
 import { smokeScheduledSweep, smokeSweepProgress } from "./smoke-sweep.js";
+import { captureThreadJobs } from "./smoke-thread-jobs.js";
 import { captureMornings, loadMornings, type TodayCaptureContext } from "./smoke-today.js";
 import {
   captureTodayFlow,
@@ -1949,6 +1950,16 @@ export async function captureSmokeViews(
           section(`rollout page ${appearance}`);
           await captureThreadHostNotes(window, output, appearance);
           section(`thread host notes ${appearance}`);
+          await captureThreadJobs({
+            window,
+            ipc: ipcMain,
+            output,
+            appearance,
+            rendered: (condition) => rendered(window, condition),
+            snapshot: { ...snapshot, cursor: scheduledCursor + 90 },
+            push: (body) => fixture(window, "view.snapshot", body),
+          });
+          section(`thread jobs ${appearance}`);
           fixture(window, "sweep.progress", progress.committed);
           await captureStatusStates(
             window,
@@ -2228,6 +2239,7 @@ ${VIEW_WIDTHS.map(
       .join("")}</tr></table>`,
 ).join("")}</section>`,
 ).join("\n")}
+<p>Thread jobs: <a href="thread-jobs-light.html">light</a> · <a href="thread-jobs-dark.html">dark</a></p>
 <p><a href="forks.html">Today Forks, folded, unfolded and scrolled</a></p>
 <ul>${[
       ["service-pulls-retained", "PRs and issues kept from an older read"],

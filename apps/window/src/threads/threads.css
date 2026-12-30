@@ -2,7 +2,7 @@
  * SPDX-License-Identifier: MIT */
 
 .thread-view { --thread-read: var(--text-lg); --thread-meta: var(--text-md); --thread-column: 736px; --thread-reserve: 0px; position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--surface); color: var(--text); font-size: var(--thread-meta); line-height: 1.5; }
-.thread-view[data-docked] { --thread-reserve: 364px; }
+.thread-view[data-docked] { --thread-reserve: 388px; }
 .thread-view :is(p, h3, ul) { margin: 0; padding: 0; }
 .thread-view ul { list-style: none; }
 .centre-body > section.thread-view, .centre-body > div.thread-area:not([role]) { max-width: none; padding: 0; }
@@ -28,6 +28,7 @@
 .thread-header-button:hover { color: var(--text-strong); }
 .thread-header-button[aria-pressed="true"] { background: var(--hover); color: var(--text-strong); }
 .thread-header-dot { position: absolute; top: 4px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.thread-header-dot[data-tone="work"] { background: var(--work); }
 @container (width < 800px) { .centre-title > :is(.thread-crumb, .thread-crumb-slash, .thread-rename) { display: inline; } }
 @container (width < 480px) { .centre-title > :is(.thread-crumb, .thread-crumb-slash) { display: none; } }
 

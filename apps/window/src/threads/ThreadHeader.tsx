@@ -115,6 +115,7 @@ export function ThreadTitle({
 export function ThreadButtons({
   cardOpen,
   dot,
+  runs,
   sideOpen,
   sideOpens,
   onCard,
@@ -122,6 +123,8 @@ export function ThreadButtons({
 }: {
   cardOpen: boolean;
   dot: boolean;
+  /** What runs in the thread while its card is closed: "spi test legal running". */
+  runs?: string | undefined;
   sideOpen: boolean;
   /** What the side panel opens to: "open tabs", "agents", "changes" or "sources". */
   sideOpens: string;
@@ -144,13 +147,14 @@ export function ThreadButtons({
     return () => window.removeEventListener("keydown", onKey);
   }, [onCard, onSide]);
   const side = `Side panel: ${sideOpens}`;
+  const card = `${cardOpen ? "Hide" : "Show"} thread card${runs && !cardOpen ? ` · ${runs}` : ""}`;
   return (
     <>
       <button
         type="button"
         className="thread-header-button"
-        aria-label="Thread details"
-        title={`Thread details ${altShortcutLabel("i")}`}
+        aria-label={card}
+        title={`${card} ${altShortcutLabel("i")}`}
         aria-keyshortcuts={ariaAltShortcut("i")}
         aria-pressed={cardOpen}
         aria-expanded={cardOpen}
@@ -158,11 +162,12 @@ export function ThreadButtons({
         onClick={onCard}
       >
         <Icon name="details" size={17} />
-        {dot && (
+        {(dot || (runs && !cardOpen)) && (
           <span
             className="thread-header-dot"
+            data-tone={runs ? "work" : undefined}
             role="img"
-            aria-label="Has changes or running agents"
+            aria-label={runs ? "Something runs" : "Has changes or running agents"}
           />
         )}
       </button>
