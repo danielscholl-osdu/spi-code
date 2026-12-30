@@ -152,7 +152,6 @@ const QUIET: Readonly<Partial<Record<LogStanding, string>>> = {
   reading: "Reading the log…",
   following: "No output yet.",
   nothing_kept: "No output was kept for this command.",
-  not_available: "Log not available. SPI Code no longer has it.",
 };
 /** Within this of the newest line is at it. */
 const NEAR_PX = 8;
@@ -163,10 +162,17 @@ function OpenLog({ job }: { job: JobSummary }) {
   const out = useStream(job, "stdout");
   const err = useStream(job, "stderr");
   const standing = logStanding(job, [out, err]);
-  const streams = [
+  const both = [
     { stream: "stdout" as const, label: "Output", log: out },
     { stream: "stderr" as const, label: "Errors", log: err },
-  ].filter(({ log }) => log?.text);
+  ];
+  const streams = both.filter(({ log }) => log?.text);
+  const gone = both.filter(({ log }) => log?.gone);
+  const missing = `Log not available${gone.length === 1 ? ` for ${gone[0]?.label}` : ""}`;
+  const quiet =
+    standing === "not_available"
+      ? `${missing}. ${running ? "SPI Code keeps trying to read it." : "SPI Code no longer has it."}`
+      : QUIET[standing];
 
   const box = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -243,7 +249,7 @@ function OpenLog({ job }: { job: JobSummary }) {
   const words: Partial<Record<LogStanding, string>> = {
     reading: "Reading the log",
     not_read: "Not read to the end",
-    not_available: "Log not available",
+    not_available: missing,
     following: place.newest
       ? "Following the newest line"
       : place.line
@@ -271,7 +277,7 @@ function OpenLog({ job }: { job: JobSummary }) {
         ))}
         {(reason || last.length > 0 || streams.length === 0) && (
           <div className="job-tab-end">
-            {streams.length === 0 && QUIET[standing] && <p>{QUIET[standing]}</p>}
+            {streams.length === 0 && quiet && <p>{quiet}</p>}
             {reason && (
               <>
                 <p>

@@ -14,8 +14,12 @@ const MARKS: Readonly<Record<CheckGroup, IconName>> = {
   skipped: "skip",
 };
 
-function markOf(read: CheckRead | undefined): { tone?: string; icon: IconName } {
-  if (read?.state === "not_read") return { tone: "warning", icon: "alert" };
+/** Whether the wait could not read the checks, with or without a read it kept. */
+const isUnread = (job: JobSummary) =>
+  job.state === "ended" && (job.ending === "not_read" || job.checks?.state === "not_read");
+
+function markOf(read: CheckRead | undefined, unread: boolean): { tone?: string; icon: IconName } {
+  if (unread) return { tone: "warning", icon: "alert" };
   if (read?.state !== "read" || !read.rows.length) return { icon: "pr" };
   const { failed, running } = checkCounts(read.rows);
   if (failed) return { tone: "error", icon: "circleX" };
@@ -24,9 +28,16 @@ function markOf(read: CheckRead | undefined): { tone?: string; icon: IconName } 
 
 function stateOf(job: JobSummary, read: CheckRead | undefined): string {
   if (job.state !== "ended") return "Waiting";
+  if (isUnread(job) || read?.state === "not_read") return "Checks not read";
   if (!read) return `Ended ${clockOf(job.endedAt)}`;
-  if (read.state === "not_read") return "Checks not read";
   return `${readWords(read)} · read ${clockOf(read.at)}`;
+}
+
+function unreadWords(job: JobSummary, read: CheckRead | undefined): string {
+  if (read?.state === "not_read")
+    return `The checks were not read at ${clockOf(read.at)}: ${read.reason}`;
+  const reason = (job.state === "ended" && job.reason) || "The checks were not read.";
+  return read ? `${reason} The last read was at ${clockOf(read.at)}.` : reason;
 }
 
 /** The request's checks page at the commit the wait read, for a check GitHub gave no link. */
@@ -38,7 +49,8 @@ function checksPage(job: JobSummary, read: CheckRead | undefined): string | unde
 
 function Checks({ job, onOpenLink }: { job: JobSummary; onOpenLink(url: string): void }) {
   const read = job.state === "ended" ? job.checks : undefined;
-  const { tone, icon } = markOf(read);
+  const unread = isUnread(job);
+  const { tone, icon } = markOf(read, unread);
   const title = [job.wait && `PR #${job.wait.number}`, headOf(job)].filter(Boolean).join(" · ");
   const state = stateOf(job, read);
   const page = checksPage(job, read);
@@ -55,6 +67,7 @@ function Checks({ job, onOpenLink }: { job: JobSummary; onOpenLink(url: string):
         </span>
       </header>
       <div className="job-tab-checks">
+        {unread && <p data-tone="warning">{unreadWords(job, read)}</p>}
         {groups.map(({ group, label, rows }) => (
           <section key={group} data-group={group}>
             <h3>{`${label} · ${rows.length}`}</h3>
@@ -93,11 +106,6 @@ function Checks({ job, onOpenLink }: { job: JobSummary; onOpenLink(url: string):
             )}
           </section>
         ))}
-        {read?.state === "not_read" && (
-          <p data-tone="warning">
-            {`The checks were not read at ${clockOf(read.at)}: ${read.reason}`}
-          </p>
-        )}
         {read?.state === "read" && !groups.length && (
           <p>
             {read.settled
@@ -105,7 +113,7 @@ function Checks({ job, onOpenLink }: { job: JobSummary; onOpenLink(url: string):
               : "No check was listed yet when this commit was read."}
           </p>
         )}
-        {!read && (
+        {!read && !unread && (
           <p>
             {job.state === "ended"
               ? "This wait kept no read of its checks."

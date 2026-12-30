@@ -60,8 +60,8 @@ export const hasLog = (job: JobSummary) =>
 
 /**
  * How much of a job's log is held. Only an ended job whose every stream was read to its end after
- * it ended is complete. A log the host no longer has is not available, and one with no text only
- * kept nothing.
+ * it ended is complete. A log with a stream the host does not have is not available, and one with
+ * no text only kept nothing.
  */
 export function logStanding(
   job: JobSummary,
@@ -69,8 +69,10 @@ export function logStanding(
 ): LogStanding {
   if (!hasLog(job)) return job.state === "queued" ? "queued" : "never_ran";
   if (streams.some((log) => log?.reason)) return "not_read";
-  if (job.state === "running")
-    return streams.every((log) => log?.eof || log?.gone) ? "following" : "reading";
+  if (job.state === "running") {
+    if (streams.some((log) => log?.gone)) return "not_available";
+    return streams.every((log) => log?.eof) ? "following" : "reading";
+  }
   if (!streams.every((log) => log?.final)) return "reading";
   if (streams.some((log) => log?.gone)) return "not_available";
   return streams.some((log) => log?.text) ? "complete" : "nothing_kept";

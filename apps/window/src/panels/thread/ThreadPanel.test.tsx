@@ -10,13 +10,13 @@ import {
 } from "@spi-code/contracts";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readFixture } from "../../../../../scripts/watch-generated.mjs";
 import { PANES_STORAGE_KEY } from "../../app/pane-layout.js";
 import { Shell } from "../../app/Shell.js";
 import { watchStore } from "../../store/watch.js";
 import { fixtureLoader, hostMessage, installSpi } from "../../test-utils/harness.js";
-import { jobsStore } from "../../threads/jobs-store.js";
+import { jobsStore, POLL_MS } from "../../threads/jobs-store.js";
 import { type ThreadSummary, threadStore } from "../../threads/store.js";
 import { type SideTab, sideOf, surfaceStore } from "../../threads/surface-store.js";
 import { clockTime } from "../../time.js";
@@ -259,7 +259,7 @@ describe("a thread's side panel", () => {
   });
 });
 
-describe("a job's log tab", () => {
+describe("a job's log and checks tabs", () => {
   const startedAt = Date.parse("2026-11-06T15:04:00Z");
   const run = { threadId: "t1", argv: ["test", "legal"], elapsedMs: 1 };
   const older: JobSummary = {
@@ -279,7 +279,7 @@ describe("a job's log tab", () => {
     state: "running",
   };
 
-  async function mountJobs() {
+  async function mountJobs(jobs: readonly JobSummary[] = [older, newer]) {
     const shell = await mountShell("#thread/t1", [PARTITION]);
     const answer = (request: Message, type: string, payload: unknown) =>
       act(async () =>
@@ -306,7 +306,7 @@ describe("a job's log tab", () => {
         if (!next) return;
         answered.add(next.id);
         if (next.type === "thread.jobs")
-          await answer(next, "thread.jobs.result", { threadId: "t1", jobs: [older, newer] });
+          await answer(next, "thread.jobs.result", { threadId: "t1", jobs });
         else if (next.type === "thread.job.log") {
           const { jobId, stream } = next.payload;
           await answer(next, "thread.job.log.result", {
@@ -379,6 +379,71 @@ describe("a job's log tab", () => {
     await act(async () => showSide("log:missing"));
     await shell.serve(() => ({ text: "" }));
     expect(shell.body()?.textContent).toContain("not in the thread's list");
+  });
+
+  it.each([
+    ["stderr", "Errors", "running line\n"],
+    ["stdout", "Output", ""],
+  ])(
+    "says a running job's %s is not available, and follows again once it is",
+    async (missing, label, text) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const shell = await mountJobs();
+        await shell.show("new");
+        const other = (stream: string) => ({ text: stream === missing ? "" : text });
+        await shell.serve((_, stream) =>
+          stream === missing ? { text: "", available: false } : other(stream),
+        );
+        const says = () => shell.body()?.textContent;
+        const unavailable = `Log not available for ${label}`;
+        expect(says()).toContain(unavailable);
+        expect(says()).not.toMatch(/Following the newest line|No output yet/u);
+
+        await act(async () => vi.advanceTimersByTime(POLL_MS));
+        expect(says()).toContain(unavailable);
+        await shell.serve((_, stream) => ({ text: stream === missing ? "back again\n" : "" }));
+        expect(says()).toContain("back again");
+        expect(says()).toContain("Following the newest line");
+        expect(says()).not.toContain("not available");
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  const head = "a".repeat(40);
+  const reason = "The checks were not read. GitHub did not answer.";
+  const wait: JobSummary = {
+    ...older,
+    jobId: "wait",
+    kind: "wait",
+    wait: { forge: "github", repository: "azure/osdu-spi-legal", number: 132, head },
+    outcome: "failed",
+    exitCode: null,
+    ending: "not_read",
+    reason,
+  };
+  const passed = { name: "CodeQL", group: "passed" as const, link: null };
+  it.each<[string, Partial<Extract<JobSummary, { state: "ended" }>>, string | null, string]>([
+    ["not_read with no read", {}, "warning", reason],
+    [
+      "not_read with an earlier read",
+      { checks: { state: "read", at: startedAt, head, settled: false, rows: [passed] } },
+      "warning",
+      `${reason} The last read was at ${clockTime(startedAt, { hint: false })}.`,
+    ],
+    ["stopped with no read", { ending: "stopped", outcome: "cancelled" }, null, "kept no read"],
+    ["timed_out with no read", { ending: "timed_out", outcome: "cancelled" }, null, "kept no read"],
+  ])("draws a wait that ended %s in its own tone", async (_, over, tone, words) => {
+    const shell = await mountJobs([{ ...wait, ...over } as JobSummary]);
+    await act(async () => showSide("checks:wait"));
+    await shell.serve(() => ({}));
+    expect(shell.$(".job-tab-tile")?.getAttribute("data-tone")).toBe(tone);
+    const line = shell.$(".job-tab-checks > p");
+    expect(line?.getAttribute("data-tone")).toBe(tone);
+    expect(line?.textContent).toContain(words);
+    expect(shell.head()?.textContent?.includes("Checks not read")).toBe(tone === "warning");
   });
 });
 
