@@ -5,6 +5,7 @@ import { branchOf } from "@spi-code/contracts";
 import type { ThreadDefinition } from "@spi-code/threads";
 import type { Scope } from "../../scopes/registry.js";
 import {
+  GH,
   JOB_STATUS,
   OPEN_REQUEST,
   READ_RUN_LOG,
@@ -136,6 +137,7 @@ export function scopeInstructions(
           `Use ${SPI} for the installed spi CLI on the operator's stack. Learn the CLI with spi --help or spi <command> --help. Supply the arguments as an array, starting after spi. The host asks before each call only with Supervised on. When a call returns a job ID, ${JOB_STATUS} reads its state and result.`,
         ]
       : []),
+    ...(offers(GH) ? ["After gh wait_checks starts, end your turn."] : []),
     ...(failedRuns ? [failedRuns] : []),
     ...(templateRollout ? [templateRollout] : []),
     ...(scope.kind === "program"

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  fleetOf,
   githubUrl,
   gitlabUrl,
   KNOWN_SERVICES,
@@ -47,6 +48,7 @@ function serviceScope(service: ServiceDef, canStart: boolean): RepositoryScope {
 
 export class ScopeRegistry {
   private readonly scopes = new Map<string, Scope>();
+  private repos: readonly string[] = [];
 
   constructor(
     services: readonly ServiceDef[] = KNOWN_SERVICES,
@@ -79,6 +81,7 @@ export class ScopeRegistry {
   }
 
   replaceServices(services: readonly ServiceDef[]): void {
+    this.repos = fleetOf(services).repos;
     const present = new Map(services.map((service) => [service.id, service]));
     for (const [id, scope] of this.scopes) {
       if (scope.kind === "service" && !present.has(id)) {
@@ -95,6 +98,10 @@ export class ScopeRegistry {
 
   list(): readonly Scope[] {
     return [...this.scopes.values()];
+  }
+
+  githubRepos(): readonly string[] {
+    return this.repos;
   }
 
   lookup(id: string): Scope | undefined {

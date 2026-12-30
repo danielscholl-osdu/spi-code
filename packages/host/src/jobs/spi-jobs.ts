@@ -18,7 +18,7 @@ export class SpiJobs {
   readonly ledger: JobLedger;
   private readonly active = new Map<
     string,
-    { jobId: string; stop: AbortController; done: Promise<JobEnded> }
+    { jobId: string; stop: AbortController; done: Promise<JobEnded>; key?: string }
   >();
   private readonly listeners = new Set<Ended>();
   private closing = false;
@@ -50,20 +50,30 @@ export class SpiJobs {
     });
   }
 
-  async start(threadId: string, argv: string[]) {
+  async start(threadId: string, argv: string[], detached?: { key: string; run: RunSpi }) {
     if (this.closing) throw new Error("The thread host is shutting down.");
-    const running = this.busy(threadId);
-    if (running) throw new Error(`This thread already has a running job (${running}).`);
+    const running = this.active.get(threadId);
+    if (running) {
+      if (detached && running.key === detached.key)
+        return { jobId: running.jobId, state: "running" as const };
+      throw new Error(`This thread already has a running job (${running.jobId}).`);
+    }
     const jobId = randomUUID();
     this.ledger.start({ threadId, jobId, startedAt: Date.now(), argv });
     const stop = new AbortController();
-    let background = false;
+    let background = detached !== undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const done = this.execute(threadId, jobId, argv, stop.signal).finally(() => {
+    const done = this.execute(
+      threadId,
+      jobId,
+      argv,
+      stop.signal,
+      detached?.run ?? this.run,
+    ).finally(() => {
       this.active.delete(threadId);
       clearTimeout(timer);
     });
-    this.active.set(threadId, { jobId, stop, done });
+    this.active.set(threadId, { jobId, stop, done, ...(detached ? { key: detached.key } : {}) });
     this.runningChanged();
     const inline = done.then(
       (job) => {
@@ -72,7 +82,7 @@ export class SpiJobs {
             try {
               listener(job);
             } catch {
-              console.error("Could not notify a listener that an SPI job ended.");
+              console.error("Could not notify a listener that a job ended.");
             }
           }
         }
@@ -81,10 +91,14 @@ export class SpiJobs {
       },
       (error: unknown) => {
         this.runningChanged();
-        if (background) console.error("Could not record the outcome of an SPI job.");
+        if (background) console.error("Could not record the job outcome.");
         throw error;
       },
     );
+    if (detached) {
+      void inline.catch(() => {});
+      return { jobId, state: "running" as const };
+    }
     return Promise.race([
       inline,
       new Promise<{ jobId: string; state: "running" }>((resolve) => {
@@ -122,7 +136,7 @@ export class SpiJobs {
     try {
       this.onRunningChanged?.();
     } catch {
-      console.error("Could not publish the running SPI jobs.");
+      console.error("Could not publish the running jobs.");
     }
   }
 
@@ -131,6 +145,7 @@ export class SpiJobs {
     jobId: string,
     argv: string[],
     signal: AbortSignal,
+    run: RunSpi,
   ): Promise<JobEnded> {
     const directory = join(this.root, jobId);
     let exitCode: number | null = null;
@@ -139,17 +154,16 @@ export class SpiJobs {
     try {
       await mkdir(directory, { recursive: true, mode: 0o700 });
       signal.throwIfAborted();
-      const exited = await this.run(argv, directory, signal);
+      const exited = await run(argv, directory, signal);
       ({ exitCode, reason } = exited);
       result = exited.result ?? (await spiResult(directory));
     } catch (error) {
-      reason ??=
-        error instanceof Error ? liveText(error.message) : "The spi command could not finish.";
+      reason ??= error instanceof Error ? liveText(error.message) : "The job could not finish.";
     }
     const cancelled = signal.aborted;
     const quit = signal.reason === APP_QUIT;
     if (quit) reason = "SPI Code quit while the job was running.";
-    else if (cancelled && !reason) reason = "The spi job was stopped.";
+    else if (cancelled && !reason) reason = "The job was stopped.";
     this.ledger.end(
       jobId,
       {
@@ -162,7 +176,7 @@ export class SpiJobs {
       quit,
     );
     const job = this.ledger.get(threadId, jobId);
-    if (job?.state !== "ended") throw new Error("The spi job outcome could not be read.");
+    if (job?.state !== "ended") throw new Error("The job outcome could not be read.");
     return job;
   }
 }

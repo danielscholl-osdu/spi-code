@@ -39,6 +39,8 @@ import {
   type MergeSweepCoverage,
   releaseCoveredMergeLanes,
 } from "../sweep/template-dispatch.js";
+import { ghOffer } from "../tools/gh.js";
+import { GitHubChecks } from "../tools/gh-checks.js";
 import type { LogRedactor } from "../tools/log-credentials.js";
 import { type OpenRequest, openRequestOffer } from "../tools/open-request.js";
 import { rolloutStatusOffers } from "../tools/rollout-status.js";
@@ -227,10 +229,17 @@ export function openThreadHost(options: ThreadHostOptions) {
       spiGuideTool(),
     ];
     const rolloutPage = () => options.rolloutPage?.();
+    const github = ghOffer(
+      new GitHubChecks(exec, forgeCwd),
+      jobs,
+      () => scopes.githubRepos(),
+      (id) => engine.read(id).thread,
+    );
     const turnTools = spiToolProvider(tools, (thread) => [
       ...jobOffers,
       openRequestOffer((turn, details) => publish(turn.threadId, { turn, ...details })),
       ...updatePlanOffers,
+      github,
       ...startBranchOffers(scopes.lookup(thread.scope), thread, startBranch),
       ...rolloutStatusOffers({ page: rolloutPage, redact: spiRedactor.value }),
       ...runLogOffers(scopes.lookup(thread.scope), () => scopes.list(), {
@@ -358,7 +367,7 @@ export function openThreadHost(options: ThreadHostOptions) {
           const runtime = await getAdapter();
           const interrupted = jobs.ledger.restartNotices(input.threadId);
           const instructions = interrupted.length
-            ? `${input.context.instructions}\n\nSPI Code cancelled these spi jobs when it quit or restarted: ${interrupted.join(", ")}. Their effects are unknown. Use job_status to read them.`
+            ? `${input.context.instructions}\n\nSPI Code cancelled these jobs when it quit or restarted: ${interrupted.join(", ")}. Their effects are unknown. Use job_status to read them.`
             : input.context.instructions;
           jobApprovals.set(input.turnId, events);
           publicationApprovals.set(input.turnId, events.requestApproval);

@@ -184,6 +184,10 @@ export function stepWords(
         outcome === "published" || outcome === "pushed" ? "Published" : "Tried to publish";
       return both(["Publishing", done], "the thread's branch", { kind: "changes" });
     }
+    case "gh":
+      return text(args, "command") === "wait_checks"
+        ? both(["Starting", "Started"], "a wait for pull request checks")
+        : both(READ, "pull request checks");
     case "view":
     case "read_file":
       return both(READ, file ?? "a file");

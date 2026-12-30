@@ -102,6 +102,7 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 | Edit a file | Copilot, with `create`, `edit` and `apply_patch`, once the thread has a worktree | Passes on the branch; asks with Supervised on |
 | Start the branch | Copilot with `start_branch`, or the operator with the chip | Offered only while a thread that can hold a branch is Asking; it makes a worktree and sends nothing |
 | Read GitHub or GitLab | The host, through SPI tools and `read_run_log` | Typed read tools |
+| Read or wait for pull request checks | The host, through `gh` | The thread's GitHub pull request or a named pull request in the fleet |
 | Commit, push, open a request | The host's own git, gh and glab | The operator presses the changes bar. Copilot uses `open_request` in its running turn. Supervised asks for approval |
 | A program operation | The host | A typed tool that raises a card the operator decides |
 | Run the SPI CLI | The host, through `spi` | Asks when the operator turned Supervised on |
@@ -126,6 +127,11 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 - A call that started a job draws as the job's row in place of its step: "spi" and its arguments, its state, its time, Stop while it runs and Log. The state is what the host last listed; a row the host has not listed, or a window that lost the host, claims no state and offers no Stop. A job the host lists that no step shows draws at once, running or ended, at the end of the turn it started in: the turn was stopped before its job id came back, Fusion set its draft aside, or the step's result has not come back yet. When a step's result carries the job's id, the step's row takes its place, so a job draws once; until then a running `spi` step and the job's row can show together.
 - The thread's job list is read when its page opens, when a turn ends and when the host says a job ended. While the thread works, waits on a job, has a job listed as running or has a Stop pending, the list is also read at once and then every two seconds, whether the last read worked or failed, never two reads at a time. Those reads stop when none of that holds or the page closes.
 - Stop is sent once and the row reads Stopping until a list read after the host answered. Log opens the job's full log in place, Output and then Errors, a page at a time with More. An end of output read while the job runs may grow: both streams are read again when the log reopens and once the job ends.
+
+## Pull request checks
+
+- `gh checks` reads the pull request's head commit and gives each check's name, state, conclusion and link. It gives the failed job and step names GitHub Actions supplies. An empty read says none. An incomplete read says unknown. For a run's log, use `read_run_log`.
+- `gh wait_checks` starts a job for that head. It ends when GitHub reports that all its checks have ended, that it has no checks, that the head moved, or when ten minutes pass. Another wait for the same pull request and head in the thread returns the running job. When the wait ends, the thread receives the check result through the same notice as other jobs.
 
 ## The sandbox
 

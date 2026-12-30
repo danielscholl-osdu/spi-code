@@ -93,6 +93,7 @@ describe("appendix A session boundary", () => {
       "az_show",
       "job_status",
       "update_plan",
+      "gh",
       "spi",
       "open_upstream_mr",
       "dispatch_env_reset",

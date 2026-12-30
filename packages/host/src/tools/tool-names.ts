@@ -30,6 +30,7 @@ export const JOB_STATUS = "job_status";
 export const START_BRANCH = "start_branch";
 export const OPEN_REQUEST = "open_request";
 export const UPDATE_PLAN = "update_plan";
+export const GH = "gh";
 export const READ_RUN_LOG = "read_run_log";
 export const ROLLOUT_STATUS = "rollout_status";
 export interface ToolMetadata {
@@ -60,6 +61,7 @@ export const APPENDIX_A_TOOLS: readonly ToolMetadata[] = [
   { name: "az_show", tier: "Read", milestone: "M6" },
   { name: JOB_STATUS, tier: "Read", milestone: "M6" },
   { name: UPDATE_PLAN, tier: "Read", milestone: "M6" },
+  { name: GH, tier: "Read", milestone: "M6" },
   { name: "read_file", tier: "Local", milestone: "M5" },
   { name: "search_files", tier: "Local", milestone: "M5" },
   { name: "edit_file", tier: "Local", milestone: "M5" },

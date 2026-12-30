@@ -92,6 +92,7 @@ A thread offers only what fits its scope and turn:
 |---|---|---|
 | `spi_brief`, `spi_line`, `spi_template`, `spi_stack`, `spi_release_notes`, `spi_security`, `spi_inspect`, `spi_evidence`, `spi_guide` | Read | Every thread |
 | `rollout_status`, `read_run_log`, `job_status`, `update_plan` | Read | Every thread |
+| `gh` | Read | Every thread |
 | `spi` | Command | Every thread |
 | `start_branch` | Local | A service, Template or Environment thread while it is Asking |
 | `view`, `glob`, `grep`; `create`, `edit`, `apply_patch` | Local, Copilot's built-ins | Once the sandbox is proven: the first three with a clone, the rest with a worktree |
@@ -230,6 +231,7 @@ The registry reserves every name below at its tier and offers each to a session 
 | Tier | Tools | Binding re-read before running | Outcome lookup after an interruption |
 |---|---|---|---|
 | **Read** | `spi_brief`, `spi_watchstand`, `spi_incidents`, `spi_line`, `spi_stack`, `spi_template`, `spi_prs`, `spi_issues`, `spi_security`, `spi_radar`, `spi_release_notes`, `read_artifact`, `run_log`, `pr_diff`, `mr_diff`, `flux_state`, `pod_logs`, `k8s_get`, `az_show`, `job_status`, `update_plan` | None. Built: `spi_brief`, `spi_line`, `spi_stack`, `spi_template`, `spi_security` and `spi_release_notes`, over the saved sweep. `job_status` reads a job in this thread. `update_plan` replaces the thread's plan, which the journal keeps | Read the job by id or repeat a sweep read; the plan shows what the last call set |
+| **Read** | `gh` | `checks` and `wait_checks` read the thread's own GitHub pull request or a named pull request in the fleet. A wait binds the head commit and returns a job id | Repeat a check read or use `job_status` for the wait's result |
 | **Read (every thread)** | `rollout_status`, which takes no argument, and `read_run_log`, which takes a run's number ([threads](spi-code-threads.md#a-failed-runs-log)) | None for `rollout_status`, which answers from the Rollout page. For `read_run_log`, the saved sweep holds the run as failed in a repository the thread may read, or the Rollout page shows it failed | None; a read is repeated |
 | **Local** | `read_file`, `search_files`, `edit_file`, `worktree_diff`, `commit` | Paths inside the sandbox's read or write paths; an edit waits for its row only with Supervised on. Copilot's built-ins stand in for the first three; diff is shown in the changes bar; the bar and `open_request` can commit | Applied if the branch head is the new commit |
 | **Command** | `run_command` | Not offered to Copilot. When built: the exact command and folder on its approval row in every mode, with the sandbox proven before the turn | None; a stopped command needs a new approval |

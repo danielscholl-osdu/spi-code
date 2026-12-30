@@ -1,0 +1,603 @@
+{
+  "green": {
+    "repo": "Azure/osdu-spi-stack",
+    "number": 569,
+    "pull": {
+      "head": {
+        "sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239"
+      }
+    },
+    "checks": {
+      "check_runs": [
+        {
+          "app": {
+            "slug": "github-advanced-security"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/runs/162927767537",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/runs/162927767537",
+          "id": 162927767537,
+          "name": "CodeQL",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648463964/job/162927557578",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648463964/job/162927557578",
+          "id": 162927557578,
+          "name": "copilot-pull-request-reviewer",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "microsoft-github-policy-service"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/apps/microsoft-github-policy-service",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/runs/162927533388",
+          "id": 162927533388,
+          "name": "license/cla",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450877/job/162927507502",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450877/job/162927507502",
+          "id": 162927507502,
+          "name": "pr-title",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648451075/job/162927507478",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648451075/job/162927507478",
+          "id": 162927507478,
+          "name": "CodeQL (actions)",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648451075/job/162927507259",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648451075/job/162927507259",
+          "id": 162927507259,
+          "name": "CodeQL (python)",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927507175",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927507175",
+          "id": 162927507175,
+          "name": "bicep-whatif",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927507113",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927507113",
+          "id": 162927507113,
+          "name": "lock",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927507098",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927507098",
+          "id": 162927507098,
+          "name": "lint",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506993",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506993",
+          "id": 162927506993,
+          "name": "windows-shims",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506985",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506985",
+          "id": 162927506985,
+          "name": "test",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506967",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506967",
+          "id": 162927506967,
+          "name": "mirror-deps",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506885",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506885",
+          "id": 162927506885,
+          "name": "typecheck",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506522",
+          "head_sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+          "html_url": "https://github.com/Azure/osdu-spi-stack/actions/runs/52648450918/job/162927506522",
+          "id": 162927506522,
+          "name": "manifests",
+          "status": "completed"
+        }
+      ],
+      "total_count": 14
+    },
+    "statuses": {
+      "sha": "a4078a2d6aae95aefeeb587980f1caf6d6738239",
+      "statuses": [],
+      "total_count": 0
+    },
+    "failed": {}
+  },
+  "failedAndPending": {
+    "repo": "Azure/osdu-spi-indexer",
+    "number": 126,
+    "pull": {
+      "head": {
+        "sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6"
+      }
+    },
+    "checks": {
+      "check_runs": [
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "failure",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157906224824",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157906224824",
+          "id": 157906224824,
+          "name": "Validation Summary",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "failure",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157856184482",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157856184482",
+          "id": 157856184482,
+          "name": "Deploy and Test",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157856002438",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157856002438",
+          "id": 157856002438,
+          "name": "Deploy Gate",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157854822565",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157854822565",
+          "id": 157854822565,
+          "name": "Docker Push",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157853276498",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157853276498",
+          "id": 157853276498,
+          "name": "CodeQL",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157851868851",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157851868851",
+          "id": 157851868851,
+          "name": "Check Code Quality",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157851868664",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157851868664",
+          "id": 157851868664,
+          "name": "Docker Build",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-advanced-security"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/runs/157850994650",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/runs/157850994650",
+          "id": 157850994650,
+          "name": "CodeQL",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157850457433",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157850457433",
+          "id": 157850457433,
+          "name": "Java Build",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850441106",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850441106",
+          "id": 157850441106,
+          "name": "Analyze Code (actions)",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850441068",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850441068",
+          "id": 157850441068,
+          "name": "Analyze Code (python)",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850441063",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850441063",
+          "id": 157850441063,
+          "name": "Analyze Code (java-kotlin)",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "microsoft-github-policy-service"
+          },
+          "conclusion": null,
+          "details_url": "https://github.com/apps/microsoft-github-policy-service",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/runs/157850327051",
+          "id": 157850327051,
+          "name": "license/cla",
+          "status": "queued"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850272494",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850272494",
+          "id": 157850272494,
+          "name": "Detect Project Languages",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157850251537",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157850251537",
+          "id": 157850251537,
+          "name": "Check Repository",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157850251445",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157850251445",
+          "id": 157850251445,
+          "name": "Check Paths",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116424031/job/157850205809",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116424031/job/157850205809",
+          "id": 157850205809,
+          "name": "copilot-pull-request-reviewer",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "skipped",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397387/job/157850100257",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397387/job/157850100257",
+          "id": 157850100257,
+          "name": "Dependabot Docker Build",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "skipped",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397387/job/157850100246",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397387/job/157850100246",
+          "id": 157850100246,
+          "name": "Dependabot Build Validation",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "skipped",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397387/job/157850097720",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397387/job/157850097720",
+          "id": 157850097720,
+          "name": "Check Repository",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157850095904",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397367/job/157850095904",
+          "id": 157850095904,
+          "name": "Check Initialization",
+          "status": "completed"
+        },
+        {
+          "app": {
+            "slug": "github-actions"
+          },
+          "conclusion": "success",
+          "details_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850094372",
+          "head_sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+          "html_url": "https://github.com/Azure/osdu-spi-indexer/actions/runs/51116397460/job/157850094372",
+          "id": 157850094372,
+          "name": "Check if Code Changes Present",
+          "status": "completed"
+        }
+      ],
+      "total_count": 22
+    },
+    "statuses": {
+      "sha": "7b3cf79b38236c49327981cf1e91dc9222cef6d6",
+      "statuses": [],
+      "total_count": 0
+    },
+    "failed": {
+      "157906224824": {
+        "check_run_url": "https://api.github.com/repos/Azure/osdu-spi-indexer/check-runs/157906224824",
+        "conclusion": "failure",
+        "id": 157906224824,
+        "name": "Validation Summary",
+        "steps": [
+          {
+            "conclusion": "success",
+            "name": "Set up job"
+          },
+          {
+            "conclusion": "success",
+            "name": "Summarize"
+          },
+          {
+            "conclusion": "success",
+            "name": "Comment on the pull request"
+          },
+          {
+            "conclusion": "failure",
+            "name": "Report"
+          },
+          {
+            "conclusion": "success",
+            "name": "Complete job"
+          }
+        ]
+      },
+      "157856184482": {
+        "check_run_url": "https://api.github.com/repos/Azure/osdu-spi-indexer/check-runs/157856184482",
+        "conclusion": "failure",
+        "id": 157856184482,
+        "name": "Deploy and Test",
+        "steps": [
+          {
+            "conclusion": "success",
+            "name": "Set up job"
+          },
+          {
+            "conclusion": "success",
+            "name": "Checkout"
+          },
+          {
+            "conclusion": "success",
+            "name": "Log in as deploy identity"
+          },
+          {
+            "conclusion": "success",
+            "name": "Set up uv"
+          },
+          {
+            "conclusion": "success",
+            "name": "Install spi"
+          },
+          {
+            "conclusion": "success",
+            "name": "Connect to cluster"
+          },
+          {
+            "conclusion": "success",
+            "name": "Match stack version"
+          },
+          {
+            "conclusion": "success",
+            "name": "Confirm environment deployable"
+          },
+          {
+            "conclusion": "success",
+            "name": "Borrow"
+          },
+          {
+            "conclusion": "success",
+            "name": "Verify"
+          },
+          {
+            "conclusion": "success",
+            "name": "Mint test callers"
+          },
+          {
+            "conclusion": "success",
+            "name": "Fetch suite secrets"
+          },
+          {
+            "conclusion": "success",
+            "name": "Log in to GHCR"
+          },
+          {
+            "conclusion": "failure",
+            "name": "Prove"
+          },
+          {
+            "conclusion": "success",
+            "name": "Upload suite reports"
+          },
+          {
+            "conclusion": "success",
+            "name": "Remove suite secrets"
+          },
+          {
+            "conclusion": "success",
+            "name": "Restore"
+          },
+          {
+            "conclusion": "success",
+            "name": "Post Log in to GHCR"
+          },
+          {
+            "conclusion": "skipped",
+            "name": "Post Set up uv"
+          },
+          {
+            "conclusion": "success",
+            "name": "Post Log in as deploy identity"
+          },
+          {
+            "conclusion": "success",
+            "name": "Post Checkout"
+          },
+          {
+            "conclusion": "success",
+            "name": "Complete job"
+          }
+        ]
+      }
+    }
+  },
+  "emptyChecks": {
+    "total_count": 0,
+    "check_runs": []
+  }
+}
