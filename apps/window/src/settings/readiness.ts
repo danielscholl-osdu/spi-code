@@ -114,6 +114,7 @@ function stateLine(tool: Tool): { text: string; tone: RowTone } {
       return { text: tool.reason ? `Failed · ${tool.reason}` : "Failed", tone: "failure" };
     case "signed-out":
       return { text: SIGNED_OUT[tool.tool], tone: "attention" };
+    case "access-unchecked":
     case "sso-required":
     case "no-access":
       return { text: tool.reason ?? "Cannot read GitHub", tone: "attention" };

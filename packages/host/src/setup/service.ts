@@ -534,70 +534,69 @@ export class SetupService {
     // Awaited below; a git or gh failure must not leave this one unhandled.
     glabRead.catch(() => {});
     const [git, gh] = await blockers;
-    const current = signins === this.ghSignins;
     if (signinUnchecked(gh) && account !== undefined && account !== this.ghProof?.account) {
       this.ghProof = undefined;
-      this.program = undefined;
       this.seat = undefined;
     }
-    if (
-      early &&
-      current &&
-      !this.stopped &&
-      !this.blocks(git) &&
-      !this.blocks(gh) &&
-      this.options.hasSnapshot()
-    ) {
+    const credential = GH_USABLE.has(gh.state) ? await this.credential() : undefined;
+    const access =
+      !blocksWatch(gh) && credential !== undefined
+        ? await this.checkProgram(account, credential, force, signins)
+        : undefined;
+    const current = signins === this.ghSignins;
+    const hasSnapshot = current && !this.stopped && this.options.hasSnapshot();
+    let checked = gh;
+    if (access && "action" in access) checked = { ...gh, ...access };
+    else if (access?.state === "unchecked" && !hasSnapshot) {
+      checked = {
+        ...gh,
+        state: "access-unchecked",
+        action: "attention",
+        reason: "Could not check whether gh can read the program. Trying again.",
+      };
+    }
+    if (current && !signinUnchecked(gh)) {
+      this.ghProof = { account, watch: !blocksWatch(checked) };
+      if (!access) this.program = undefined;
+    }
+    if (early && hasSnapshot && !this.blocks(git) && !this.blocks(checked)) {
       early.gated = true;
       await this.gate(true).catch(this.options.onError);
     }
-    const credential = GH_USABLE.has(gh.state) ? await this.credential() : undefined;
-    const key =
-      !blocksWatch(gh) &&
-      account &&
-      credential &&
-      credential !== "none" &&
-      !credential.startsWith(GH_NOT_STARTED)
-        ? `${account}:${credential}`
-        : undefined;
-    const cached = key && this.program?.key === key ? this.program.access : undefined;
-    let access = force ? undefined : cached;
-    const proof =
-      !blocksWatch(gh) && !access
-        ? programAccess(this.options.exec, this.options.stackRepo ?? STACK_REPO).then((answer) => {
-            access = answer;
-          })
-        : undefined;
     const glab = await glabRead;
     if (glab.state !== "ready") {
       glab.reason = glab.reason ? `${glab.reason} ${GITLAB_AREAS_REASON}` : GITLAB_AREAS_REASON;
     }
     this.glab = glab;
     this.correctUnread();
-    const copilot = await this.copilotRow(gh, force, credential);
-    if (proof && !access && !cached && !this.stopped && signins === this.ghSignins) {
-      // With a saved fleet, the window and Watch need not wait for a new credential's proof.
-      if (early?.gated || this.options.hasSnapshot()) {
-        const interim = this.setupState([copilot, git, gh, glab]);
-        this.publish(interim);
-        if (!early?.gated && interim.watchReady && !this.sweep) await this.gate(true);
-      } else if (this.state && !this.state.watchReady) {
-        // An absent row reads Checking. Never open Settings just for a pending first read.
-        this.publish({
-          tools: [copilot, git, glab],
-          watchReady: false,
-          disabledReason: "Checking gh.",
-        });
-      }
-    }
-    await proof;
-    const checked = access && "action" in access ? { ...gh, ...access } : gh;
-    if (signins === this.ghSignins && !signinUnchecked(gh)) {
-      this.ghProof = { account, watch: !blocksWatch(checked) };
-      this.program = key && access && access.state !== "unchecked" ? { key, access } : undefined;
-    }
-    const seat = access?.state === "signed-out" ? this.signedOutSeat() : copilot;
+    const seat =
+      access?.state === "signed-out"
+        ? this.signedOutSeat()
+        : await this.copilotRow(gh, force, credential);
     return this.setupState([seat, git, checked, glab]);
+  }
+
+  private async checkProgram(
+    account: string | undefined,
+    credential: string,
+    force: boolean,
+    signins: number,
+  ): Promise<ProgramAccess> {
+    // Older gh versions name no account. When neither part is available the key is shared
+    // until a sign-in or Check all invalidates it.
+    const fingerprint =
+      credential === "none" || credential.startsWith(GH_NOT_STARTED) ? "" : credential;
+    const key = `${account ?? ""}:${fingerprint}`;
+    const cached = this.program?.key === key ? this.program.access : undefined;
+    if (!force && cached?.state === "ready") return cached;
+
+    const answer = await programAccess(this.options.exec, this.options.stackRepo ?? STACK_REPO);
+    const access =
+      answer.state === "unchecked" && cached && cached.state !== "ready" ? cached : answer;
+    if (signins === this.ghSignins) {
+      this.program = access.state === "unchecked" ? undefined : { key, access };
+    }
+    return access;
   }
 
   private setupState(tools: ToolRow[]): SetupState {

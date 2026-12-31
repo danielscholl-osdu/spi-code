@@ -312,6 +312,7 @@ const GH_FIXTURE = `#!/bin/sh
 here="\${0%/*}"
 mark="$here/../../signed-in"
 case "$1 $2" in
+  "api -i") printf 'HTTP/2.0 200 OK\\nX-Github-Request-Id: ABCD:1234\\r\\n\\r\\n{}'; exit 0;;
   "auth status")
     if [ -f "$mark" ]; then
       printf 'github.com\\n  Logged in to github.com account fixture (keyring)\\n  - Active account: true\\n  - Token: gho_****\\n  - Token scopes: '"'"'repo'"'"', '"'"'workflow'"'"'\\n' >&2

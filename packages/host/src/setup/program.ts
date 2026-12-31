@@ -12,18 +12,21 @@ export type ProgramAccess =
 
 const unchecked = { state: "unchecked" } as const;
 
-function authorizeUrl(header: string): string {
+function authorizeUrl(header: string, owner: string): string {
   const value = /;\s*url=([^;\s]+)/i.exec(header)?.[1];
   const url = value && URL.parse(value);
   if (url && url.origin === "https://github.com" && !url.username && !url.password) return url.href;
   // partial-results names the organizations but has no authorization URL.
-  return "https://github.com/orgs/Azure/sso";
+  return `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
 }
 
-async function repository(exec: Exec, repo: string): Promise<ProgramAccess> {
+const PROOF_TIMEOUT_MS = 10_000;
+
+async function repository(exec: Exec, repo: string, signal: AbortSignal): Promise<ProgramAccess> {
   const result = await exec.runText("gh", ["api", "-i", `repos/${repo}`], {
     acceptNonZeroExit: true,
-    timeoutMs: 10_000,
+    timeoutMs: PROOF_TIMEOUT_MS,
+    signal,
   });
   if (!result.ok) return unchecked;
   // Only the leading response headers are evidence. An error body can quote another response.
@@ -32,29 +35,43 @@ async function repository(exec: Exec, repo: string): Promise<ProgramAccess> {
   if (status === "200" && result.exitCode === 0) return { state: "ready" };
   if (status === "401")
     return { state: "signed-out", action: "signin", reason: "gh is not signed in to github.com." };
-  if (status === "403") {
-    const sso = /^x-github-sso:(.*)$/im.exec(headers);
-    if (sso)
-      return {
-        state: "sso-required",
-        action: "authorize",
-        reason: "Azure's SSO has not authorized this gh sign-in",
-        authorizeUrl: authorizeUrl(sso[1] ?? ""),
-      };
-    if (
-      /^(?:x-ratelimit-remaining:[ \t]*0\b|retry-after:)/im.test(headers) ||
-      /rate limit|abuse detection/i.test(`${result.data}\n${result.stderr ?? ""}`)
-    )
-      return unchecked;
-  } else if (status !== "404") return unchecked;
+  // A proxy or captive portal can return a block page instead of GitHub's response.
+  if (status !== "403" && status !== "404") return unchecked;
+  if (!/^x-github-request-id:[ \t]*\S+/im.test(headers)) return unchecked;
+  if (
+    /^(?:x-ratelimit-remaining:[ \t]*0\b|retry-after:)/im.test(headers) ||
+    /rate limit|abuse detection/i.test(`${result.data}\n${result.stderr ?? ""}`)
+  )
+    return unchecked;
+  const sso = /^x-github-sso:(.*)$/im.exec(headers);
+  if (status === "403" && sso) {
+    const owner = repo.slice(0, repo.indexOf("/"));
+    return {
+      state: "sso-required",
+      action: "authorize",
+      reason: `${owner}'s SSO has not authorized this gh sign-in`,
+      authorizeUrl: authorizeUrl(sso[1] ?? "", owner),
+    };
+  }
   return { state: "no-access", action: "signin", reason: `This account cannot read ${repo}` };
 }
 
 /** A definite refusal takes precedence over an unread repository. */
 export async function programAccess(exec: Exec, stackRepo: string): Promise<ProgramAccess> {
+  const abort = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<typeof unchecked>((resolve) => {
+    timer = setTimeout(() => {
+      abort.abort();
+      resolve(unchecked);
+    }, PROOF_TIMEOUT_MS);
+  });
+  // Keep a known refusal even if the other command never returns.
   const reads = await Promise.all(
-    [stackRepo, TEMPLATE_REPO].map((repo) => repository(exec, repo).catch(() => unchecked)),
-  );
+    [stackRepo, TEMPLATE_REPO].map((repo) =>
+      Promise.race([repository(exec, repo, abort.signal), timeout]).catch(() => unchecked),
+    ),
+  ).finally(() => clearTimeout(timer));
   return (
     reads.find((read) => read.state === "signed-out") ??
     reads.find((read) => read.state === "sso-required") ??

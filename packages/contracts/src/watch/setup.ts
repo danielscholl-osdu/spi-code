@@ -16,6 +16,7 @@ export const SetupToolSchema = z.strictObject({
     "failed",
     "signed-out",
     "scope-missing",
+    "access-unchecked",
     "sso-required",
     "no-access",
     "no-seat",

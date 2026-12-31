@@ -21,9 +21,13 @@ General holds Tools, then Appearance, then About. In every state it fits the dia
 
 One card titled Tools, with Check all at the heading's end. Check all's hover reads "Last manual check: 11:08" once a forced check has run. While it runs the button reads "Checking". A request that did not send reads "Check didn't send" beside it.
 
-A first run means the store has no snapshot for this fleet. The first sweep waits until git, gh, glab and the Copilot seat have all answered. Only git and gh gate Watch. While gh checks access, its row reads Checking. If Watch is off after the check, General opens. Once the operator fixes the blocker, Watch starts once and the green chip offers Go to Today. With a saved snapshot, Watch starts as soon as git and gh sign-in are ready, even if the repository checks, glab or the seat are still running.
+Every launch waits for git and gh, including a fresh check of repository access. Before the first answer, gh reads Checking. The first setup state already includes the result, so a refusal opens General. With a saved snapshot for this fleet, Watch can start while glab and the Copilot seat are still answering. Without a snapshot, the first sweep also waits for both answers. Only git and gh gate Watch. When the operator fixes the blocker, Watch starts once and the green chip offers Go to Today.
 
-After sign-in and scope checks, gh reads the stack and template repositories. A 401 means Signed out. A 403 with GitHub's SSO header, any other access refusal (403) or a hidden repository (404) turns Watch off. A timeout, network error, server error or rate limit leaves gh ready and retries on the next refresh. The host remembers a definite answer for the active account and token fingerprint. Check all, a new gh sign-in, an account switch or a token change checks access again.
+After sign-in and scope checks, gh reads the stack and template repositories in parallel, with ten seconds for the pair. A 401 means Signed out. For a 403 or 404, the host looks for GitHub's request ID and checks for a rate limit before interpreting any SSO header. A 403 with SSO requires authorization. Other access refusals (403 or 404) name the repository.
+
+A timeout, network error, server error, rate limit or 403 or 404 without GitHub's request ID leaves access unchecked. Without a snapshot, Watch waits. With one, gh stays ready. A previous refusal for the same credential stays visible and keeps Watch off through an inconclusive retry. The host retries unchecked and refused reads on each refresh until both repositories answer 200. Check all retries immediately.
+
+The host remembers success for the active account and token fingerprint during this launch. It uses whichever part is available, or one shared entry if neither is known. Check all and a completed gh sign-in force a fresh check. Changing account or token also checks access again.
 
 Each tool is one 52 px row: its icon, its name, its version in mono, and under the name a dot and a word. A row's hover carries the host's reason as it was sent. Only one button sits at the row's right.
 
@@ -43,7 +47,8 @@ Each tool is one 52 px row: its icon, its name, its version in mono, and under t
 | Failed | Failed · the host's reason | Try again, which repeats the row's own action |
 | Signed out (gh, Copilot) | Signed out · GitHub not read (gh); Signed out · threads can't start (Copilot) | Sign in |
 | Scope missing (gh) | Needs workflow scope; Needs repo and workflow scopes when both are missing | Sign in again |
-| SSO required (gh) | Azure's SSO has not authorized this gh sign-in | Authorize opens GitHub's link, or Azure's GitHub SSO page when the header only lists organizations. Use Check all after authorizing. |
+| Access unchecked on first run (gh) | Could not check whether gh can read the program. Trying again. | Check again |
+| SSO required (gh) | Azure's SSO has not authorized this gh sign-in | Authorize opens GitHub's link, or the repository owner's GitHub SSO page when the header only lists organizations. The row names that owner. |
 | No access (gh) | This account cannot read Azure/osdu-spi-stack (names the repository that refused the read) | Sign in again |
 | Starting sign-in | Starting sign-in | the button, disabled |
 | Browser sign-in | Enter this code at github.com | under it: the code on an amber chip, Copy code, Open github.com ↗, and Cancel as a ghost button |
