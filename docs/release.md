@@ -49,7 +49,15 @@ Uninstalling keeps SPI Code's data, and `gh` and `glab` keep their own sign-ins,
 | User-fresh | Sign in to the computer as a new local user and install there | Tools installed for every user |
 | Machine-fresh | Install in Windows Sandbox or a new virtual machine | Nothing |
 
-User-fresh is the real new-install test. Data-fresh is quick, but it can't show a first sign-in. To go back after it, quit SPI Code, rename the new data folder out of the way and give the old one its name back. Delete the spare only by the [uninstall steps](install.md#uninstall), which check for the Windows link first.
+User-fresh is the real new-install test. Data-fresh is quick, but it can't show a first sign-in.
+
+To go back after a data-fresh test, keep this order. The cleanup deletes the folder named `spi-code`, so your own data must still have its backup name when you run it.
+
+1. Quit SPI Code, and leave your own data under its backup name, `spi-code-kept`.
+2. Delete the test data while its folder is still named `spi-code`. Run only the data-folder steps under [Uninstall](install.md#uninstall): step 3 on macOS, or steps 3 to 5 on Windows, which check for the `Packages` link before they delete anything.
+3. Check that the `spi-code` folder is gone, then rename `spi-code-kept` back to `spi-code`.
+
+If the cleanup stops part way, leave the backup alone. Don't rename it back or delete it until the test data is gone.
 
 Starting SPI Code with an isolated `--user-data-dir` is not a new-install test. It shares your `gh` and `glab` sign-ins.
 
@@ -58,7 +66,7 @@ Run the four cases, and record what each one shows:
 | Case | Set up | Expect |
 | --- | --- | --- |
 | Nothing installed | No `gh` or `glab`, and no sign-in | Settings opens and offers to install each. No sweep starts until Watch is ready. |
-| Tools on `PATH` and signed in | Install `gh` and `glab` yourself and sign in to both before SPI Code | Settings stays closed. SPI Code goes to Today and the first sweep starts after the checks. |
+| Tools on `PATH` and signed in | Before SPI Code, put git, `gh` and `glab` on `PATH` and sign in to both. The `gh` sign-in needs the `repo` and `workflow` scopes and an account that can read the program. | Settings stays closed. SPI Code goes to Today and the first sweep starts after the checks. |
 | A token the organization refuses | Sign in to `gh` with an account or token the organization has not authorized | Settings opens and the gh row names the refusal. No sweep starts. |
 | Leftover data from an older build | Install an older release, let a sweep finish, uninstall it, then install the draft | SPI Code keeps the data and starts as an update does, without the first-launch wait. |
 
