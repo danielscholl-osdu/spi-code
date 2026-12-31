@@ -40,7 +40,7 @@ export function useHostConnection({
       const destination = parseDestination(input);
       if (!destination) return;
       // A tray destination lands on top: close what would cover it before opening it.
-      // Readiness is a Settings section: the dialog opens over whatever is showing.
+      // The tool rows and About are in Settings: the dialog opens over whatever is showing.
       if (destination.to === "readiness" || destination.to === "about") {
         if (destination.to === "about") openAbout();
         else openReadiness();

@@ -277,7 +277,7 @@ function captureFailed({ captured, failures }: LoginShellPath): boolean {
   return !captured && failures.length > 0;
 }
 
-/** Holders read `path` on every use: Readiness's check replaces the value of a failed capture. */
+/** Holders read `path` on every use: a check in Settings replaces the value of a failed capture. */
 export class LoginPath {
   #value: LoginShellPath | undefined;
   #running: Promise<void> | undefined;
@@ -307,7 +307,7 @@ export class LoginPath {
         this.#value = value;
         if (captureFailed(value))
           this.log(
-            `Could not read PATH from the login shell (${value.failures.join(", ")}). Tools it adds are missing until a check in Readiness reads it.`,
+            `Could not read PATH from the login shell (${value.failures.join(", ")}). Tools it adds are missing until a check in Settings reads it.`,
           );
       })
       .finally(() => {

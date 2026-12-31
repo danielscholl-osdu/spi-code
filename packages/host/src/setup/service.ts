@@ -240,7 +240,7 @@ export class SetupService {
     scope?: "rollout" | undefined;
   } = {}): Promise<boolean> {
     if (this.stopped || !this.sweep || this.state?.tools.some((row) => this.blocks(row))) {
-      return Promise.reject(new Error("Watch is blocked by Readiness"));
+      return Promise.reject(new Error("Watch is not ready. Open Settings to check it."));
     }
     return scope === "rollout"
       ? (this.sweep.instance.scopedRead?.() ?? Promise.resolve(false))

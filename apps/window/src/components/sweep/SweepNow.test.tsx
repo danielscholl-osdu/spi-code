@@ -368,10 +368,10 @@ it("does not invent a cooldown or a forced follow-up for a joined routine sweep"
   expect(h.button()?.disabled).toBe(false);
 });
 
-it("disables for Watch readiness and opens Readiness without a request", async () => {
+it("disables for Watch readiness and opens Settings without a request", async () => {
   const h = await harness({ ready: false });
   expect(h.button()?.disabled).toBe(true);
-  expect(h.container.textContent).toContain("Watch is not ready. Open Readiness.");
+  expect(h.container.textContent).toContain("Watch is not ready. Open Settings.");
   await act(async () =>
     h.container.querySelector<HTMLButtonElement>(".sweep-now-readiness")?.click(),
   );

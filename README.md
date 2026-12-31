@@ -23,7 +23,7 @@ It runs on macOS on Apple silicon and on Windows x64. It uses the sign-ins you a
 - **A page for each service.** Its flow, its open work and its threads, pinned in the sidebar when you want it close.
 - **Upstream.** What is open upstream, what is queued and what has synced, by fork and by change.
 - **Threads with Copilot.** Ask about a failure, a PR or a release. Copilot reads through SPI Code's own tools and cites each result. On macOS, a code thread works in its own worktree inside a sandbox.
-- **Readiness.** Settings names what SPI Code still needs, such as gh signed in and a Copilot seat, with one action to fix each.
+- **Setup in one place.** Settings > General names what SPI Code still needs, such as gh signed in and a Copilot seat, with one action to fix each.
 - **Updates itself.** SPI Code downloads a new release in the background and installs it when you choose Restart or quit.
 
 ## Install
@@ -74,7 +74,7 @@ In v0.1.0, a thread on Windows asks and reads only. Copilot has no file tools th
 - A GitHub account with a Copilot seat and access to the forks you run.
 - For upstream views, a GitLab account on `community.opengroup.org`.
 
-SPI Code signs in through the [GitHub CLI](https://cli.github.com) and the GitLab CLI. You don't need to install either first. On first launch, Settings opens on Readiness, which can install `gh` and `glab` and sign each in, with one action for anything still missing.
+SPI Code signs in through the [GitHub CLI](https://cli.github.com) and the GitLab CLI. You don't need to install either first. On first launch, SPI Code checks its tools and proves `gh` can read the program before the first sweep. If something Watch needs is missing or refused, Settings opens, with one action to fix each. Settings can install `gh` and `glab` and sign each in. Otherwise SPI Code goes to Today.
 
 ### Updates
 
@@ -82,7 +82,7 @@ SPI Code checks GitHub Releases while it runs and downloads a newer release in t
 
 ## Documentation
 
-- [Install SPI Code](./docs/install.md): the install command, downloading by hand, first launch, Windows limits and updates
+- [Install SPI Code](./docs/install.md): the install command, downloading by hand, first launch, Windows limits, updates and uninstalling
 - [Product brief](./design/spi-code-product-brief.md): what SPI Code is, who it serves and the rules behind its design
 - [Product requirements](./design/spi-code-prd.md): the full requirements reference for builders; read the brief first
 - [Release process](./docs/release.md): the maintainer's runbook for cutting and publishing a release

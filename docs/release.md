@@ -36,8 +36,33 @@ Find the dispatched run in the list, then watch its run ID. The workflow guards 
 2. Download every draft asset: the macOS DMG, ZIP, both blockmaps and `latest-mac.yml`, the Windows NSIS installer, its blockmap and `latest.yml`, and `SHA256SUMS`.
 3. Run `shasum -a 256 -c SHA256SUMS` in the download directory, or compare each hash with `Get-FileHash -Algorithm SHA256` in PowerShell on Windows. Check the file list against both release build artifacts, and compare the two build checksum files with the matching lines in the final `SHA256SUMS`.
 4. Download the macOS and Windows smoke evidence from the run. In each `smoke.json`, check the version and seven-character commit stamp against the draft version and the preflight SHA. Review the smoke and runtime results, and the Windows sandbox evidence when the Windows probe ran.
-5. Test the DMG and installer using the [install instructions](install.md).
+5. Test the DMG and installer using the [install instructions](install.md). When the release changes installing, setup or first launch, also [test a new install](#test-a-new-install).
 6. Confirm the draft targets the pinned SHA, and keep the pre-release flag for an unsigned macOS build. The maintainer publishes the draft in GitHub. Publishing creates the `vX.Y.Z` tag at the pinned commit, and the in-app updater sees published normal releases.
+
+## Test a new install
+
+Uninstalling keeps SPI Code's data, and `gh` and `glab` keep their own sign-ins, so installing again on the same account is not a new install. Pick how fresh the start must be:
+
+| Start | How | What it still shares |
+| --- | --- | --- |
+| Data-fresh | Quit SPI Code and rename its [data folder](install.md#uninstall), such as to `spi-code-kept` | The tools on `PATH` and the `gh` and `glab` sign-ins |
+| User-fresh | Sign in to the computer as a new local user and install there | Tools installed for every user |
+| Machine-fresh | Install in Windows Sandbox or a new virtual machine | Nothing |
+
+User-fresh is the real new-install test. Data-fresh is quick, but it can't show a first sign-in. To go back after it, quit SPI Code, rename the new data folder out of the way and give the old one its name back. Delete the spare only by the [uninstall steps](install.md#uninstall), which check for the Windows link first.
+
+Starting SPI Code with an isolated `--user-data-dir` is not a new-install test. It shares your `gh` and `glab` sign-ins.
+
+Run the four cases, and record what each one shows:
+
+| Case | Set up | Expect |
+| --- | --- | --- |
+| Nothing installed | No `gh` or `glab`, and no sign-in | Settings opens and offers to install each. No sweep starts until Watch is ready. |
+| Tools on `PATH` and signed in | Install `gh` and `glab` yourself and sign in to both before SPI Code | Settings stays closed. SPI Code goes to Today and the first sweep starts after the checks. |
+| A token the organization refuses | Sign in to `gh` with an account or token the organization has not authorized | Settings opens and the gh row names the refusal. No sweep starts. |
+| Leftover data from an older build | Install an older release, let a sweep finish, uninstall it, then install the draft | SPI Code keeps the data and starts as an update does, without the first-launch wait. |
+
+For each case, record the SPI Code version, the operating system, which start you used, what opened first, each tool's row in Settings, and whether a sweep started before setup was ready.
 
 ## Windows signing
 

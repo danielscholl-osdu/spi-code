@@ -323,7 +323,7 @@ it("opens on General from the footer row and from Find, even after Models was th
     const settings = [...document.querySelectorAll<HTMLElement>(".palette-row")].find(
       (row) => row.querySelector(".palette-label")?.textContent === "Settings",
     );
-    expect(settings?.querySelector(".palette-kind")?.textContent).toBe("Readiness");
+    expect(settings?.querySelector(".palette-kind")?.textContent).toBe("General");
     await act(async () => settings?.click());
     expect(document.querySelector('[aria-label="Find or ask"]')).toBeNull();
     expect(section()?.dataset.settingsSection).toBe("general");

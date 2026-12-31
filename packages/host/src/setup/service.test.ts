@@ -801,7 +801,7 @@ it.each(["git", "gh"] as const)("keeps Watch ready when %s needs an update", asy
   expect(start).toHaveBeenCalledOnce();
 });
 
-it("refuses Try again and Sweep now while Readiness blocks Watch, forcing only Sweep now when ready", async () => {
+it("refuses Try again and Sweep now while a tool blocks Watch, forcing only Sweep now when ready", async () => {
   let signedIn = false;
   const sweep = vi.fn(async () => true);
   const scopedRead = vi.fn(async () => true);
@@ -815,11 +815,11 @@ it("refuses Try again and Sweep now while Readiness blocks Watch, forcing only S
     tools: async () => managedGh,
     createSweep: () => ({ start, sweep, scopedRead, stop: async () => {} }),
   });
-  await expect(service.requestSweep()).rejects.toThrow("Readiness");
+  await expect(service.requestSweep()).rejects.toThrow("Watch is not ready");
   await service.refresh();
-  await expect(service.requestSweep()).rejects.toThrow("Readiness");
-  await expect(service.requestSweep({ now: true })).rejects.toThrow("Readiness");
-  await expect(service.requestSweep({ scope: "rollout" })).rejects.toThrow("Readiness");
+  await expect(service.requestSweep()).rejects.toThrow("Watch is not ready");
+  await expect(service.requestSweep({ now: true })).rejects.toThrow("Watch is not ready");
+  await expect(service.requestSweep({ scope: "rollout" })).rejects.toThrow("Watch is not ready");
   expect(start).not.toHaveBeenCalled();
   expect(sweep).not.toHaveBeenCalled();
   signedIn = true;
@@ -832,11 +832,11 @@ it("refuses Try again and Sweep now while Readiness blocks Watch, forcing only S
   expect(scopedRead).toHaveBeenCalledOnce();
   signedIn = false;
   await service.refresh();
-  await expect(service.requestSweep()).rejects.toThrow("Readiness");
-  await expect(service.requestSweep({ now: true })).rejects.toThrow("Readiness");
+  await expect(service.requestSweep()).rejects.toThrow("Watch is not ready");
+  await expect(service.requestSweep({ now: true })).rejects.toThrow("Watch is not ready");
   expect(sweep).toHaveBeenCalledTimes(2);
   await service.stop();
-  await expect(service.requestSweep()).rejects.toThrow("Readiness");
+  await expect(service.requestSweep()).rejects.toThrow("Watch is not ready");
 });
 
 it.each(["git", "gh"] as const)(
@@ -858,8 +858,8 @@ it.each(["git", "gh"] as const)(
     const row = service.current?.tools.find((row) => row.tool === tool);
     if (!row) throw new Error("Missing readiness fixture row");
     row.state = tool === "git" ? "missing" : "signed-out";
-    await expect(service.requestSweep()).rejects.toThrow("Readiness");
-    await expect(service.requestSweep({ now: true })).rejects.toThrow("Readiness");
+    await expect(service.requestSweep()).rejects.toThrow("Watch is not ready");
+    await expect(service.requestSweep({ now: true })).rejects.toThrow("Watch is not ready");
     expect(sweep).not.toHaveBeenCalled();
   },
 );
@@ -1243,7 +1243,7 @@ it.each<[string, GhStep[]]>([
     expect(row(state, "copilot")?.state, at).toBe(copilot);
     const requested = service.requestSweep({ now: true });
     if (watch) await expect(requested, at).resolves.toBe(true);
-    else await expect(requested, at).rejects.toThrow("Readiness");
+    else await expect(requested, at).rejects.toThrow("Watch is not ready");
     if (copilot === "signed-out") {
       expect(row(state, "gh"), at).toMatchObject({ state: "signed-out", action: "signin" });
     }

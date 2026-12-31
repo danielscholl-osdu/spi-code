@@ -142,7 +142,7 @@ export function SweepNow({
       <>
         Watch is not ready.{" "}
         <button type="button" className="sweep-now-readiness" onClick={onOpenReadiness}>
-          Open Readiness.
+          Open Settings.
         </button>
       </>
     ) : running ? (

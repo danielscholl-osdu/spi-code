@@ -422,7 +422,7 @@ function startOnUpstream() {
 /**
  * The sidebar (PS-08): Find or ask; Today and Upstream, which are never pins; a thin rule; one list
  * of services, the pinned ones in the operator's order and then those a thread holds; and a footer
- * gear that opens Settings, with a dot only when Readiness needs the operator.
+ * gear that opens Settings, with a dot only when a tool needs the operator.
  */
 export function ProgramSidebar({
   store,
@@ -436,7 +436,7 @@ export function ProgramSidebar({
   route: Route;
   onNavigate(route: Route): void;
   onFind?(): void;
-  /** Opens Settings on Readiness; without it the sidebar has no footer. */
+  /** Opens Settings on General; without it the sidebar has no footer. */
   onSettings?(): void;
   sweep?: ReactNode;
 }) {

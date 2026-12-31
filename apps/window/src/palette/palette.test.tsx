@@ -144,7 +144,7 @@ it("lists Go to, Services and Today's rows from the routes and the snapshot", as
     "ReleasesToday",
     "SecurityToday",
     "Upstreampage",
-    "SettingsReadiness",
+    "SettingsGeneral",
   ]);
   expect(rows("services")).toEqual(["partition", "1entitlements", "1legal", "schema", "file"]);
   expect(rows("blocked")).toEqual(["entitlements · Upstream sync"]);

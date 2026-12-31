@@ -1,6 +1,6 @@
 # Host, sweep and Settings behaviour
 
-What builders recorded about the host's setup and sweep messages, notifications, Readiness and the shared Sweep control. The code and its tests are the authority; these notes say what is not obvious from them.
+What builders recorded about the host's setup and sweep messages, notifications, the tool rows in Settings and the shared Sweep control. The code and its tests are the authority; these notes say what is not obvious from them.
 
 Copilot tool observations have no SDK turn key: the host binds their sender to the
 active serialized turn; a callback from an earlier turn arriving during a later
@@ -37,7 +37,7 @@ deferred areas, next sweep, schedule and last sweep. Failed budget probes report
 ones. Older state fixtures may omit the timestamp; tests use fixture tools and
 never a live credential or Copilot seat.
 
-Readiness and the sweep judge a sign-in in one place, core's `signin.ts`. gh prints the
+The tool rows and the sweep judge a sign-in in one place, core's `signin.ts`. gh prints the
 source `default` when it finds no token: after it removed a login whose refresh token was
 rejected, and while the keyring is locked. Both read signed out, since Sign in is the only way
 out of the first and the next good check ends the second. glab names a keyring it could not
@@ -89,7 +89,7 @@ They reject path and URL shapes while retaining namespaced repository-qualified
 ids; the renderer extends IdentifierSchema locally, without changing contracts.
 Banners use bounded, single-line item titles, truncate by code point, redact
 credential shapes and absolute/home paths, and never read diagnostic fields.
-Readiness shows Copilot, git, gh and glab in that order, with no action on ready
+Settings > General shows Copilot, git, gh and glab in that order, with no action on ready
 rows. Settings does not show the GitHub API budget; Evidence names each read it
 holds back and when it resumes. Sign-in codes and GitLab tokens stay in their own
 fields; waiting gh and Copilot sign-ins offer Cancel. Check all stays disabled
@@ -97,7 +97,7 @@ until its request-correlated `setup.state` arrives after the budget read. An
 uncorrelated readiness refresh can update the Checked time without unlocking
 the check; a correlated failure or a host reconnect releases it for retry.
 If the host supervisor gives up, pending checks and sign-ins are cleared before
-the stop message is surfaced, so the Readiness controls do not stay locked.
+the stop message is surfaced, so the controls in Settings do not stay locked.
 The shared `components/sweep/SweepNow` control takes `onViewSweep` and
 `onOpenReadiness` callbacks; its parent closes Settings before opening the
 requested destination. It calls the store's `requestSweepNow` forced path, while
@@ -111,7 +111,7 @@ Evidence reuses that control beside its saved or live sweep time; View sweep the
 keeps Evidence open. Its next sweep time and the freshness field's hover and
 accessible name disappear at the scheduled deadline, without waiting for another
 host event. The strip's compact visible time and source counts stay unchanged.
-The first not-ready setup state opens Settings on Readiness once over the Watch
+The first not-ready setup state opens Settings on General once over the Watch
 gate. Its banner names only blocking git and gh states; tools that need an update
 remain usable, and Copilot or glab attention does not block Watch. The gate offers
 Open Settings after the dialog closes. Host readiness, the banner and the window's

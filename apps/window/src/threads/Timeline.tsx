@@ -320,7 +320,7 @@ function NoticeRow({ row, actions }: { row: Notice; actions: RowActions }) {
       <span>{row.text}</span>
       {row.readiness && (
         <button type="button" className="thread-btn" onClick={() => actions.onReadiness?.()}>
-          Open Readiness
+          Open Settings
         </button>
       )}
       {retry && (
