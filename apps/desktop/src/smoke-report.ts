@@ -176,29 +176,29 @@ export const VIEW_SURFACES = [
   },
   {
     id: "settings",
-    name: "Settings / Readiness",
+    name: "Settings / General",
     route: "today",
     place: "Today",
-    selector: "[role=dialog] [data-settings-section=readiness] .readiness-tools",
-    designSection: "design/spi-code-settings.md / Readiness; PRD PS-08",
+    selector: "[role=dialog] [data-settings-section=general] .readiness-tools",
+    designSection: "design/spi-code-settings.md / General; PRD PS-08",
     qualified: false,
   },
   {
     id: "settings-first-launch",
-    name: "Settings / Readiness on first launch",
+    name: "Settings / General on first launch",
     route: "today",
     place: "Today",
-    selector: "[role=dialog] .settings-readiness-banner[data-readiness=attention]",
-    designSection: "design/spi-code-settings.md / Readiness",
+    selector: "[role=dialog] .settings-header .settings-chip[data-tone]",
+    designSection: "design/spi-code-settings.md / The shell, Tools",
     qualified: false,
   },
   {
     id: "settings-first-launch-ready",
-    name: "Settings / Readiness on first launch, Watch ready",
+    name: "Settings / General on first launch, Watch ready",
     route: "today",
     place: "Today",
-    selector: "[role=dialog] .settings-readiness-banner[data-readiness=ready] button",
-    designSection: "design/spi-code-settings.md / Readiness",
+    selector: "[role=dialog] .settings-header .settings-ready button",
+    designSection: "design/spi-code-settings.md / The shell",
     qualified: false,
   },
   {
@@ -207,7 +207,7 @@ export const VIEW_SURFACES = [
     route: "today",
     place: "Today",
     selector: "[role=dialog] .readiness-row[aria-label=glab] [role=alert]",
-    designSection: "design/spi-code-settings.md / Readiness",
+    designSection: "design/spi-code-settings.md / Tools",
     qualified: false,
   },
   {
@@ -215,7 +215,7 @@ export const VIEW_SURFACES = [
     name: "Settings / Appearance",
     route: "today",
     place: "Today",
-    selector: "[role=dialog] [data-settings-section=appearance]",
+    selector: "[role=dialog] [data-settings-section=general] .settings-appearance",
     designSection: "design/spi-code-settings.md / Appearance",
     qualified: false,
   },
@@ -224,7 +224,7 @@ export const VIEW_SURFACES = [
     name: "Settings / Models",
     route: "today",
     place: "Today",
-    selector: "[role=dialog] [data-settings-section=models] .models-group [role=switch]",
+    selector: "[role=dialog] [data-settings-section=models] .models-maker [role=switch]",
     designSection: "design/spi-code-settings.md / Models",
     qualified: false,
   },
@@ -318,15 +318,6 @@ export const VIEW_SURFACES = [
     designSection: "design/spi-code-window.md / The top row, The footer sweep",
     qualified: true,
   },
-  ...(["idle", "healthy", "sweeping", "saved-failure", "not-ready"] as const).map((state) => ({
-    id: `settings-sweep-${state}` as const,
-    name: `Settings / Sweep / ${state}`,
-    route: "today",
-    place: "Today",
-    selector: "[role=dialog] [data-settings-section=sweep]",
-    designSection: "design/spi-code-settings.md / Sweep; PRD ST-07",
-    qualified: false,
-  })),
   ...(["idle", "sweeping"] as const).map((state) => ({
     id: `evidence-header-${state}` as const,
     name: `Evidence / Sweep header / ${state}`,
@@ -352,8 +343,6 @@ export const BROKEN_PROOFS: Partial<Record<string, RegExp>> = {
 };
 
 export function geometryRules(surface: string, _width: number): SmokeGeometry["rule"][] {
-  if (surface.startsWith("settings-sweep-"))
-    return ["window", "settings", "sweep-visible", "sweep-reads", "overlay-drag"];
   if (surface.startsWith("evidence-header-"))
     return ["window", "headers", "sweep-visible", "overlay-drag"];
   if (surface === "first-sweep-evidence") return ["window", "headers", "failed-reads"];
@@ -424,26 +413,6 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
   );
   const text = qualifiers[1] ?? "";
   const states: Record<string, RegExp[]> = {
-    "settings-sweep-idle": [
-      /Last sweep 08:02 1 source failed/,
-      /Next sweep 08:07 GitHub budget/,
-      /4,865 points · resets 09:36/,
-      /Read again Last sweep/,
-    ],
-    "settings-sweep-healthy": [
-      /Sweep now Last sweep 08:02 Next sweep 08:07 GitHub budget/,
-      /4,865 points · resets 09:36/,
-    ],
-    "settings-sweep-sweeping": [/View live sweep → Sweeping Last sweep/],
-    "settings-sweep-saved-failure": [
-      /Last sweep 09:04 1 source failed/,
-      /Next sweep 09:09 GitHub budget/,
-      /Read again Last sweep/,
-    ],
-    "settings-sweep-not-ready": [
-      /Open Readiness → Sweep now Last sweep/,
-      /1 source failed GitHub budget/,
-    ],
     "evidence-header-idle": [/Swept 08:02 · next sweep 08:07/, /Read again/],
     "evidence-header-sweeping": [/^The sweep Sweeping since 08:07$/],
     "first-sweep-running": [
@@ -479,13 +448,8 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
       /glab is not signed in/,
     ],
   };
-  if (surfaceId.startsWith("settings-sweep-"))
-    for (const pattern of [/Schedule/i, /Last sweep/, /GitHub budget/, /Sources/i, /Every 5 min/])
-      assert(pattern.test(text), `Missing Sweep section qualifier: ${surfaceId} (${pattern})`);
   for (const pattern of states[surfaceId] ?? [])
     assert(pattern.test(text), `Missing state qualifier: ${surfaceId} (${pattern})`);
-  if (surfaceId === "settings-sweep-healthy")
-    assert(!/failed|Read again|Open Readiness/.test(text), "Healthy Sweep shows a problem");
   if (["first-sweep-stopped", "first-sweep-stopped-saving"].includes(surfaceId)) {
     assert(qualifiers[0] === "First sweep stopped", `Missing stopped qualifier: ${surfaceId}`);
   }
@@ -573,12 +537,8 @@ export function assertSmokeViews(value: unknown): asserts value is SmokeShot[] {
           `Missing geometry rules: ${id}/${viewportWidth}/${appearance}`,
         );
         for (const [index, geometry] of shot.geometry.entries()) {
-          assertSmokeGeometry(geometry, viewportWidth);
+          assertSmokeGeometry(geometry);
           assert.equal(geometry.rule, rules[index], `Wrong geometry rule: ${id}`);
-          if (id.startsWith("settings-sweep-") && geometry.rule === "overlay-drag") {
-            assert.equal(geometry.overlay, "[role=dialog].settings", "Wrong Sweep overlay");
-            assert(geometry.backdrop, "Missing Sweep Settings backdrop");
-          }
           if (id === "strip-20" && geometry.rule === "drag")
             assert.equal(geometry.services, 20, "Drag probe requires 20 services");
         }
@@ -602,7 +562,7 @@ export function assertSmokeViews(value: unknown): asserts value is SmokeShot[] {
           `Missing geometry: ${surface.id}/${viewportWidth}/${appearance}`,
         );
         const [geometry]: unknown[] = shot.geometry;
-        assertSmokeGeometry(geometry, viewportWidth);
+        assertSmokeGeometry(geometry);
         assert.equal(geometry.rule, "window", `Wrong geometry rule: ${surface.id}`);
       }
     }

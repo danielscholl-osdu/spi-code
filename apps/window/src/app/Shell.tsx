@@ -61,15 +61,15 @@ export function Shell({ registry = DEFAULT_REGISTRY }: { registry?: Registry }) 
   const [findOpen, setFindOpen] = useState(false);
   const toggleFind = useCallback(() => setFindOpen((open) => !open), []);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [settingsSection, setSettingsSection] = useState<SettingsSection>("readiness");
+  const [settingsSection, setSettingsSection] = useState<SettingsSection>("general");
   /** Without a section Settings reopens on the last one viewed. */
   const openSettings = useCallback((section?: SettingsSection) => {
     setFindOpen(false);
     if (section) setSettingsSection(section);
     setSettingsOpen(true);
   }, []);
-  const openReadiness = useCallback(() => openSettings("readiness"), [openSettings]);
-  const openAbout = useCallback(() => openSettings("about"), [openSettings]);
+  const openReadiness = useCallback(() => openSettings("general"), [openSettings]);
+  const openAbout = useCallback(() => openSettings("general"), [openSettings]);
   useSetupLanding(openReadiness);
   useEffect(() => {
     const openModels = () => openSettings("models");

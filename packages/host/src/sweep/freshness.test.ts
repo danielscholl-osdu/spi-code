@@ -933,10 +933,8 @@ it.each(PAIRS)(
 
 type WindowWords = {
   sweepSegment(view: unknown, progress: null, next: null, now: number): { text?: string };
-  sourceStanding(input: Record<string, unknown>): { text?: string };
   failedReadGroups(reads: readonly unknown[]): { source: string; words: string }[];
   sourceState(envelope: unknown, now: number): { text: string };
-  SweepSection: unknown;
   SweepEvidence: unknown;
   createElement(type: unknown, props: Record<string, unknown>): unknown;
   renderToStaticMarkup(element: unknown): string;
@@ -949,26 +947,17 @@ const windowWords = async (...paths: string[]): Promise<WindowWords> =>
   );
 
 it("one alert list's failure stands through its throttle, a budget skip and a restart, until it is read", async () => {
-  const { sweepSegment, sourceStanding, failedReadGroups } = await windowWords(
+  const { sweepSegment, failedReadGroups } = await windowWords(
     "apps/window/src/components/capsule/sweep.js",
-    "apps/window/src/settings/SweepSection.js",
     "apps/window/src/components/evidence/FailedReads.js",
   );
   const { fixture, db, options, instance, at, fail, heal } = await failingFleet("alerts");
   const said = (from = instance) => {
     const view = from.latest();
     if (!view) throw new Error("No view");
-    const envelope = view.areas.find(({ area }) => area === "security")?.envelope;
     const put = view.reads.find((r) => r.object === "security" && r.source === "security");
-    const settings = sourceStanding({
-      source: "security",
-      envelope,
-      deferral: put?.failure,
-      now: Date.now(),
-    }).text;
     return {
       footer: sweepSegment(view, null, null, Date.now()).text,
-      settings: settings?.replace(/ showing .*/, ""),
       evidence: failedReadGroups(view.reads.filter((r) => r !== put)).flatMap((group) =>
         group.source === "security" ? [group.words] : [],
       ),
@@ -984,7 +973,6 @@ it("one alert list's failure stands through its throttle, a budget skip and a re
   };
   const failed = {
     footer: "1 failed",
-    settings: "failed ·",
     evidence: ["unavailable for code scanning"],
   };
   expect(await sweep(35, WRONG)).toEqual(failed);
@@ -999,7 +987,7 @@ it("one alert list's failure stands through its throttle, a budget skip and a re
   fixture.setBudget(4000);
   at(140);
   await restarted.sweep();
-  expect(said(restarted)).toMatchObject({ settings: undefined, evidence: [] });
+  expect(said(restarted)).toMatchObject({ evidence: [] });
 });
 
 const ALERTS = /\/alerts/;
@@ -1102,22 +1090,15 @@ const ENDS: [
 ];
 
 it.each(ENDS)(
-  "%s in %s reads as %s in the footer, its popover, Settings and Evidence, until a good read",
+  "%s in %s reads as %s in the footer, its popover and Evidence, until a good read",
   async (end, area, said, sweeps) => {
-    const {
-      sweepSegment,
-      sourceState,
-      SweepSection,
-      SweepEvidence,
-      createElement,
-      renderToStaticMarkup,
-    } = await windowWords(
-      "apps/window/src/components/capsule/sweep.js",
-      "apps/window/src/settings/SweepSection.js",
-      "apps/window/src/components/evidence/EvidenceTab.js",
-      "node_modules/react/index.js",
-      "node_modules/react-dom/server.js",
-    );
+    const { sweepSegment, sourceState, SweepEvidence, createElement, renderToStaticMarkup } =
+      await windowWords(
+        "apps/window/src/components/capsule/sweep.js",
+        "apps/window/src/components/evidence/EvidenceTab.js",
+        "node_modules/react/index.js",
+        "node_modules/react-dom/server.js",
+      );
     const { fixture, instance, watch, at, fail, heal } = await failingFleet(`${end} ${area}`);
     // Evidence's summary says a source with some failed reads was read only in part.
     const kind = (text: string | undefined) =>
@@ -1138,19 +1119,6 @@ it.each(ENDS)(
       const envelope =
         view.areas.find((entry) => entry.area === area)?.envelope ??
         view.provenance.find(({ path }) => path === "/releases/lines")?.envelope;
-      const state = {
-        sweep: watch.status,
-        progress,
-        completed: progress,
-        snapshot: { body: view },
-        setup: { watchReady: true },
-      };
-      const store = {
-        getState: () => state,
-        getInitialState: () => state,
-        subscribe: () => () => {},
-      };
-      const settings = renderToStaticMarkup(createElement(SweepSection, { store }));
       const evidence = renderToStaticMarkup(
         createElement(SweepEvidence, {
           snapshot: view,
@@ -1163,8 +1131,6 @@ it.each(ENDS)(
       return {
         footer: kind(sweepSegment(view, null, null, Date.now()).text),
         popover: kind(sourceState(envelope, Date.now()).text),
-        "last sweep": /\d+ sources? failed/.test(between(settings, 'data-tile="last"', "</div>")),
-        settings: kind(between(settings, `data-source="${area}"`, "</li>").split("·")[1]),
         summary: kind(between(evidence, "</header>", "<section")),
         row: kind(between(evidence, `data-source="${area}"`, "</li>")),
         // A read that names only its repository says its real failure in a list of its own.
@@ -1174,8 +1140,6 @@ it.each(ENDS)(
     const all = (word: string) => ({
       footer: word,
       popover: word,
-      "last sweep": word === "failed",
-      settings: word,
       summary: word,
       row: word,
       listed: word === "failed" ? expect.any(String) : "",

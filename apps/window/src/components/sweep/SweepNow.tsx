@@ -6,7 +6,6 @@ import { useEffect, useId, useState } from "react";
 import { useStore } from "zustand";
 import { hasSweepSnapshot, watchStore } from "../../store/watch.js";
 import { clockTime } from "../../time.js";
-import { Icon } from "../icons/Icon.js";
 import { settled } from "./words.js";
 import "./sweep.css";
 
@@ -81,77 +80,6 @@ function useSweepAction(store: typeof watchStore) {
     failed,
     send,
   };
-}
-
-/**
- * Settings' form: the Schedule heading's one action, with a link or a short note beside it. The
- * last sweep's outcome is the Last sweep tile's, so it says no completion sentence of its own.
- */
-export function SettingsSweepNow({
-  store = watchStore,
-  onViewSweep,
-  onOpenReadiness,
-}: {
-  store?: typeof watchStore;
-  onViewSweep(): void;
-  onOpenReadiness(): void;
-}) {
-  const action = useSweepAction(store);
-  const { disconnected, notReady, running, last, failed, cooldown, now } = action;
-  const statusId = useId();
-  const known = action.setup !== null && !disconnected;
-  const stopped = !!last && last.outcome !== "committed";
-  const signin = failed.some((source) => source.state === "failed" && source.code === "signin");
-  const readAgain =
-    known &&
-    !notReady &&
-    !running &&
-    (stopped || failed.some((source) => !(source.state === "failed" && source.code === "signin")));
-  const label = running
-    ? action.snapshot === null
-      ? "First sweep"
-      : "Sweeping"
-    : cooldown
-      ? `Sweep again at ${clockTime(action.cooldownUntil, { now, hint: false })}`
-      : readAgain
-        ? "Read again"
-        : "Sweep now";
-  const link = (text: string, onClick: () => void) => (
-    <button type="button" className="sweep-action-link" onClick={onClick}>
-      {text}
-    </button>
-  );
-  const note = !known ? action.setup !== null && disconnected && "Reconnecting to the host" : null;
-  return (
-    <div className="sweep-action" data-primary={(readAgain && !cooldown) || undefined}>
-      {known &&
-        (running
-          ? link("View live sweep →", onViewSweep)
-          : !notReady && stopped
-            ? !action.sweepRequest && link("View sweep →", onViewSweep)
-            : (notReady || signin) && link("Open Readiness →", onOpenReadiness))}
-      {note && (
-        <span id={statusId} role="status" className="sweep-action-note">
-          {note}
-        </span>
-      )}
-      {action.sweepRequestError && (
-        <span role="alert" className="sweep-action-note">
-          Sweep didn&apos;t send
-        </span>
-      )}
-      <button
-        type="button"
-        className="sweep-action-button"
-        disabled={action.disabled}
-        aria-describedby={note ? statusId : undefined}
-        onClick={() => action.send(readAgain)}
-      >
-        {!running && <Icon name="refresh" size={14} />}
-        {label}
-      </button>
-    </div>
-  );
 }
 
 /**

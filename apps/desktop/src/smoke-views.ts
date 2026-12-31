@@ -835,17 +835,11 @@ async function captureSweepRulings(
 
 async function settingsSection(
   window: BrowserWindow,
-  section: "readiness" | "models" | "appearance" | "sweep",
+  section: "general" | "models",
 ): Promise<void> {
-  await window.webContents.executeJavaScript(`{
-    const picker = document.querySelector(".settings-picker select");
-    if (picker) {
-      picker.value = ${JSON.stringify(section)};
-      picker.dispatchEvent(new Event("change", { bubbles: true }));
-    } else {
-      document.querySelector(${JSON.stringify(`.settings-nav [data-section=${section}]`)}).click();
-    }
-  }`);
+  await window.webContents.executeJavaScript(
+    `document.querySelector(${JSON.stringify(`.settings-tabs [data-section=${section}]`)}).click()`,
+  );
   await rendered(window, `document.querySelector("[data-settings-section=${section}]")`);
 }
 
@@ -924,23 +918,12 @@ async function measure(
     const scroll = { width: page.scrollWidth, height: page.scrollHeight };
     switch (${JSON.stringify(rule)}) {
       case "sweep-visible": {
-        const settings = document.querySelector("[data-settings-section=sweep]");
-        const panel = settings ? element("[role=dialog].settings") : element("[data-evidence-page]");
-        const header = element(settings ? ".sweep-section-head" : "[data-sweep-header]");
-        const schedule = element(settings ? ".sweep-tiles" : "[data-sweep-schedule]");
+        const panel = element("[data-evidence-page]");
+        const header = element("[data-sweep-header]");
+        const schedule = element("[data-sweep-schedule]");
         return { rule: "sweep-visible", viewport, panel: rect(panel),
-          elements: [header, schedule, header.querySelector(settings ? ".sweep-action-button" : ".sweep-now > button"),
-            ...[...header.querySelectorAll(settings ? ".sweep-action > :not(.sweep-action-button)" : ".sweep-now-status")].filter(item => item.textContent.trim())].filter(Boolean).map(rect) };
-      }
-      case "sweep-reads": {
-        const picker = document.querySelector(".settings-picker select");
-        return { rule: "sweep-reads", width: innerWidth, scale: devicePixelRatio,
-          picker: picker && picker.getBoundingClientRect().width > 0 ? picker.selectedOptions[0].textContent : null,
-          card: rect(element(".sweep-cadences")),
-          rows: [...document.querySelectorAll(".sweep-cadence")].map(row => ({
-            cadence: rect(row.querySelector(".sweep-cadence-label")),
-            sources: [...row.querySelectorAll(".sweep-source")].map(rect)
-          })) };
+          elements: [header, schedule, header.querySelector(".sweep-now > button"),
+            ...[...header.querySelectorAll(".sweep-now-status")].filter(item => item.textContent.trim())].filter(Boolean).map(rect) };
       }
       case "failed-reads": {
         const section = element("[data-evidence=sweep] .evidence-failures");
@@ -1354,11 +1337,8 @@ export async function captureSmokeViews(
                 : tool,
           ),
         });
-        await rendered(
-          window,
-          'document.querySelector("[role=dialog] .settings-readiness-banner")',
-        );
-        await settingsSection(window, "appearance");
+        await rendered(window, 'document.querySelector("[role=dialog] .settings-chip")');
+        await settingsSection(window, "general");
         await window.webContents.executeJavaScript(
           `document.querySelector('input[name="settings-theme"][value="${appearance}"]').click()`,
         );
@@ -1366,7 +1346,6 @@ export async function captureSmokeViews(
           window,
           `document.documentElement.dataset.theme === "${appearance}" && localStorage.getItem("spi-code.appearance") === "${appearance}"`,
         );
-        await settingsSection(window, "readiness");
         await window.webContents.executeJavaScript(
           'document.querySelector(".readiness-row[aria-label=gh] .readiness-action").click()',
         );
@@ -1376,18 +1355,9 @@ export async function captureSmokeViews(
         );
         let scheduledCursor = snapshot.cursor + 2;
         for (const surface of surfaces) {
-          const scheduled =
-            surface.id.startsWith("settings-sweep-") || surface.id.startsWith("evidence-header-");
+          const scheduled = surface.id.startsWith("evidence-header-");
           if (scheduled) {
-            const state = surface.id.endsWith("saved-failure")
-              ? "saved-failure"
-              : surface.id.endsWith("not-ready")
-                ? "not-ready"
-                : surface.id.endsWith("sweeping")
-                  ? "sweeping"
-                  : surface.id.endsWith("healthy")
-                    ? "healthy"
-                    : "idle";
+            const state = surface.id.endsWith("sweeping") ? "sweeping" : "idle";
             const scheduledSweep = smokeScheduledSweep(snapshot, state);
             await window.webContents.executeJavaScript(
               `void (Date.now = () => ${scheduledSweep.now})`,
@@ -1578,31 +1548,12 @@ export async function captureSmokeViews(
             );
           }
           if (surface.id.startsWith("settings") && !launch.includes(surface.id)) {
-            if (!surface.id.startsWith("settings-sweep-") || surface.id === "settings-sweep-idle")
-              await openSettings(window);
-            await settingsSection(
-              window,
-              surface.id.startsWith("settings-sweep-")
-                ? "sweep"
-                : surface.id === "settings-appearance"
-                  ? "appearance"
-                  : surface.id === "settings-models"
-                    ? "models"
-                    : "readiness",
-            );
+            await openSettings(window);
+            await settingsSection(window, surface.id === "settings-models" ? "models" : "general");
             if (surface.id === "settings-models") {
               await window.webContents.executeJavaScript(CHOOSE_MODELS);
               fixture(window, "models.result", MODELS);
             }
-            if (surface.id === "settings-sweep-not-ready")
-              fixture(window, "setup.state", {
-                ...ready,
-                watchReady: false,
-                disabledReason: "Watch needs gh.",
-                tools: ready.tools.map((tool) =>
-                  tool.tool === "gh" ? { tool: "gh", state: "signed-out", action: "signin" } : tool,
-                ),
-              });
             if (surface.id === "settings-failed") {
               fixture(window, "setup.state", {
                 ...ready,
@@ -1675,18 +1626,12 @@ export async function captureSmokeViews(
               "document.querySelector('[data-slot=sidebar-footer] [data-sweep-line]')",
             );
           if (scheduled) {
-            await window.webContents.executeJavaScript(`{
-              const settings = document.querySelector("[data-settings-section=sweep]");
-              const panel = settings ?? document.querySelector("[data-evidence-page]");
-              panel.scrollTop = 0;
-            }`);
+            await window.webContents.executeJavaScript(
+              'document.querySelector("[data-evidence-page]").scrollTop = 0',
+            );
             await rendered(window, "true");
             const disabled = await window.webContents.executeJavaScript(
-              `document.querySelector(${JSON.stringify(
-                surface.id.startsWith("settings-sweep-")
-                  ? "[role=dialog].settings"
-                  : "[data-sweep-header]",
-              )})?.querySelector(".sweep-action-button, .sweep-now > button")?.disabled ?? null`,
+              'document.querySelector("[data-sweep-header] .sweep-now > button")?.disabled ?? null',
             );
             assert.equal(
               disabled,
@@ -1708,17 +1653,9 @@ export async function captureSmokeViews(
           }
           const geometry = [];
           for (const rule of geometryRules(surface.id, viewportWidth)) {
-            if (rule === "overlay-drag") {
-              const settings = surface.id.startsWith("settings-sweep-");
-              geometry.push(
-                await measure(
-                  window,
-                  rule,
-                  settings ? "[role=dialog].settings" : "[data-evidence-page]",
-                  settings ? ".settings-backdrop" : "",
-                ),
-              );
-            } else geometry.push(await measure(window, rule));
+            if (rule === "overlay-drag")
+              geometry.push(await measure(window, rule, "[data-evidence-page]", ""));
+            else geometry.push(await measure(window, rule));
           }
           const bounds = geometry.find((check) => check.rule === "window");
           assert(bounds?.rule === "window");
@@ -1732,18 +1669,15 @@ export async function captureSmokeViews(
           const qualifiers: string[] = await window.webContents.executeJavaScript(`[
             document.getElementById(document.querySelector("[data-sweep-line]")?.getAttribute("aria-labelledby") ?? "")?.textContent ?? "",
             (q => q?.getAttribute("data-tip") || q?.title || q?.innerText?.replace(/\\s+/g, " ").trim() || "")(document.querySelector(${JSON.stringify(
-              surface.id.startsWith("settings-sweep-")
-                ? "[role=dialog].settings"
-                : surface.id.startsWith("evidence-header-")
-                  ? "[data-sweep-header]"
-                  : surface.id === "first-sweep-evidence"
-                    ? "[data-evidence=sweep]"
-                    : surface.id === "first-sweep-place"
-                      ? ".place-before-sweep"
-                      : surface.id.startsWith("first-sweep-") &&
-                          surface.id !== "first-sweep-refresh"
-                        ? ".today-first"
-                        : "main :is(.place-qualifier, .today-read-gap)",
+              surface.id.startsWith("evidence-header-")
+                ? "[data-sweep-header]"
+                : surface.id === "first-sweep-evidence"
+                  ? "[data-evidence=sweep]"
+                  : surface.id === "first-sweep-place"
+                    ? ".place-before-sweep"
+                    : surface.id.startsWith("first-sweep-") && surface.id !== "first-sweep-refresh"
+                      ? ".today-first"
+                      : "main :is(.place-qualifier, .today-read-gap)",
             )}))
           ]`);
           if (seen !== undefined) {
@@ -1881,11 +1815,7 @@ export async function captureSmokeViews(
                 state: "completed",
               });
             fixture(window, "setup.state", ready);
-            if (
-              (!scheduled && surface.id !== first.id) ||
-              surface.id === "settings-sweep-not-ready"
-            )
-              await closeSettings(window);
+            if (surface.id !== first.id) await closeSettings(window);
           }
           if (surface.id === "strip-20")
             await window.webContents.executeJavaScript(`{
@@ -2210,10 +2140,8 @@ Only view.snapshot hands over the first-sweep list; the refresh preserves the ol
 Today after acknowledgement shows the Nov 6 projection in the foreground, leaves for Upstream, waits for
 the window's own view.acknowledge, receives that sweep pushed again with the acknowledged baseline
 (${ACKNOWLEDGED_FIXTURE}: nothing new since, its rows still drawn) and comes back to Today.
-Settings / Sweep and the Evidence header use schema-valid sweep.status, sweep.progress and
-view.snapshot fixtures. Each named header, schedule line and Sweep now control must be inside
-its panel and viewport. At 740 px the native picker must select Sweep and every cadence and
-last-read cell must sit below its source, with the last-read label visible.
+The Evidence header uses schema-valid sweep.status, sweep.progress and view.snapshot fixtures.
+Each named header, schedule line and Sweep now control must be inside its panel and viewport.
 These captures support the maintainer's checkpoint; the smoke gives no visual verdict.</p>
 <p>design/spi-code-window.md holds the window-wide rules.
 Blank gate: 640 x 400 pixels, 1024 PNG bytes, no quantized RGB bucket at 99.5%.</p>

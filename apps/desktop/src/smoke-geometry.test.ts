@@ -72,19 +72,6 @@ const sweepVisible: SmokeGeometry = {
   panel: rect(380, 88, 360, 712),
   elements: [rect(396, 120, 328, 100), rect(396, 150, 150, 40), rect(560, 120, 140, 30)],
 };
-const sweepReads: SmokeGeometry = {
-  rule: "sweep-reads",
-  width: 740,
-  picker: "Sweep",
-  card: rect(42, 300, 656, 180),
-  rows: [8, 3, 1].map((count, index) => ({
-    cadence: rect(57, 310 + index * 60, 96, 20),
-    sources: Array.from({ length: count }, (_, at) =>
-      rect(165 + (at % 4) * 120, 310 + index * 60, 110, 20),
-    ),
-  })),
-};
-
 it("rejects a named sweep header or control scrolled out of its panel or viewport", () => {
   expect(() => assertSmokeGeometry(sweepVisible)).not.toThrow();
   for (const bounds of [rect(396, 60, 328, 100), rect(396, 750, 328, 100)]) {
@@ -99,60 +86,6 @@ it("rejects a named sweep header or control scrolled out of its panel or viewpor
     "Sweep panel outside viewport",
   );
   expect(() => assertSmokeGeometry({ ...sweepVisible, elements: [] })).toThrow();
-});
-
-it("requires the Sweep picker at 740 px and every source inside the Sources card", () => {
-  expect(() => assertSmokeGeometry(sweepReads)).not.toThrow();
-  expect(() => assertSmokeGeometry({ ...sweepReads, picker: "Readiness" })).toThrow("Sweep picker");
-  expect(() =>
-    assertSmokeGeometry({ ...sweepReads, width: 900, picker: "Readiness" }, 900),
-  ).not.toThrow();
-  const first = sweepReads.rows[0] as { cadence: SmokeRect; sources: SmokeRect[] };
-  for (const moved of [rect(600, 310, 110, 20), rect(165, 470, 110, 20)]) {
-    expect(() =>
-      assertSmokeGeometry({
-        ...sweepReads,
-        rows: [
-          { ...first, sources: [moved, ...first.sources.slice(1)] },
-          ...sweepReads.rows.slice(1),
-        ],
-      }),
-    ).toThrow("Sweep source clipped");
-  }
-  expect(() =>
-    assertSmokeGeometry({
-      ...sweepReads,
-      rows: [{ ...first, sources: first.sources.slice(1) }, ...sweepReads.rows.slice(1)],
-    }),
-  ).toThrow("Sweep sources missing");
-  expect(() => assertSmokeGeometry({ ...sweepReads, card: rect(42, 300, 720, 180) })).toThrow(
-    "Sweep sources wider than the window",
-  );
-  expect(() => assertSmokeGeometry({ ...sweepReads, rows: [] })).toThrow(
-    "Sweep source rows missing",
-  );
-});
-
-it("takes a shot read a CSS pixel or two wide at a fractional scale but not another shot's width", () => {
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 741, scale: 1.5 }, 740)).not.toThrow();
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 902, scale: 1.25 }, 900)).not.toThrow();
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 743, scale: 1.5 }, 740)).toThrow(
-    "Sweep measured width differs from shot",
-  );
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 900, scale: 1.5 }, 740)).toThrow(
-    "Sweep measured width differs from shot",
-  );
-});
-
-it.each([undefined, 1, 2])("keeps a Sweep width within a pixel at a whole scale (%s)", (scale) => {
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 741, scale }, 740)).not.toThrow();
-  expect(() => assertSmokeGeometry({ ...sweepReads, width: 742, scale }, 740)).toThrow(
-    "Sweep measured width differs from shot",
-  );
-});
-
-it.each([0, Number.NaN, "1.5"])("refuses a Sweep probe at scale %s", (scale) => {
-  expect(() => assertSmokeGeometry({ ...sweepReads, scale }, 740)).toThrow("Sweep scale invalid");
 });
 
 it.each([
@@ -361,7 +294,7 @@ it("checks the same header rules with fewer panes shown", () => {
 
 it.each([
   rect(24, 100, 693, 600),
-  rect(24, 99, 692, 601),
+  rect(24, 59, 692, 681),
   rect(23, 100, 692, 600),
   rect(24, 23, 692, 600),
   rect(24, 177, 692, 600),
@@ -370,10 +303,10 @@ it.each([
 });
 
 it("accepts the wide Settings maximum and rejects a wider dialog", () => {
-  const wide = { ...settings, viewport: rect(0, 0, 1440, 800), dialog: rect(290, 100, 860, 600) };
+  const wide = { ...settings, viewport: rect(0, 0, 1440, 800), dialog: rect(340, 80, 760, 680) };
   expect(() => assertSmokeGeometry(wide)).not.toThrow();
-  expect(() => assertSmokeGeometry({ ...wide, dialog: rect(290, 100, 861, 600) })).toThrow();
-  expect(() => assertSmokeGeometry({ ...wide, dialog: rect(290, 100, 860, 601) })).toThrow();
+  expect(() => assertSmokeGeometry({ ...wide, dialog: rect(340, 80, 761, 680) })).toThrow();
+  expect(() => assertSmokeGeometry({ ...wide, dialog: rect(340, 80, 760, 681) })).toThrow();
 });
 
 it("accepts one top row with its controls clear of the caption buttons", () => {

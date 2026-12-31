@@ -81,16 +81,24 @@ export function toggleStar(id: string) {
   );
 }
 
-/** Shows or hides a model. Hiding one takes its star, and new threads that started on it start on Auto. */
-export function showModel(id: string, shown: boolean) {
+/**
+ * Shows or hides a model. Hiding one takes its star, and new threads that started on it start on
+ * Auto; it returns where the star stood, or -1. Showing one with `starAt` puts that star back there.
+ */
+export function showModel(id: string, shown: boolean, starAt = -1): number {
   const prefs = readModelPrefs();
-  if (shown) write({ ...prefs, hidden: without(prefs.hidden, id) });
-  else
-    write({
-      starred: without(prefs.starred, id),
-      hidden: [...without(prefs.hidden, id), id],
-      start: prefs.start === id ? AUTO : prefs.start,
-    });
+  if (shown) {
+    const starred = starAt >= 0 ? without(prefs.starred, id) : [...prefs.starred];
+    if (starAt >= 0) starred.splice(Math.min(starAt, starred.length), 0, id);
+    write({ ...prefs, starred, hidden: without(prefs.hidden, id) });
+    return -1;
+  }
+  write({
+    starred: without(prefs.starred, id),
+    hidden: [...without(prefs.hidden, id), id],
+    start: prefs.start === id ? AUTO : prefs.start,
+  });
+  return prefs.starred.indexOf(id);
 }
 
 export function startOn(id: string) {

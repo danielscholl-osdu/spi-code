@@ -303,3 +303,9 @@ export function warningWords(count: number | null): string {
   if (count === null) return "Turns in progress may be stopped";
   return `${count} ${count === 1 ? "turn" : "turns"} in progress will be stopped`;
 }
+
+/** About's short line for the same warning; warningWords is its hover. */
+export function restartWords(count: number | null): string {
+  if (count === null) return "Restarting may stop turns";
+  return `Restarting stops ${count} ${count === 1 ? "turn" : "turns"}`;
+}

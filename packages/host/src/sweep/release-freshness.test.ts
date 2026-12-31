@@ -12,7 +12,7 @@ import { z } from "zod";
 import { openRunStore } from "../store/store.js";
 import { SweepService } from "./service.js";
 
-/** The window's Evidence and Settings → Sweep tests render this slice of the second sweep. */
+/** The window's Evidence test renders this slice of the second sweep. */
 const FIXTURE = "apps/window/src/components/evidence/fixtures/release-reread.json";
 const epoch = Date.parse("2026-11-09T23:17:00Z");
 const RELEASE = { tag: "v1.0.0", at: "2026-10-01T00:00:00Z", body: "" };

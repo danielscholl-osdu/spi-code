@@ -80,26 +80,6 @@ const acknowledgedQualifiers = [
   String(acknowledgedExpectedCount),
 ];
 const scheduledQualifiers: Record<string, string[]> = {
-  "settings-sweep-idle": [
-    "Last read 08:02",
-    "Schedule Read again Last sweep 08:02 1 source failed Next sweep 08:07 GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
-  ],
-  "settings-sweep-healthy": [
-    "Last read 08:02",
-    "Schedule Sweep now Last sweep 08:02 Next sweep 08:07 GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
-  ],
-  "settings-sweep-sweeping": [
-    "Last read 08:02 · sweeping, 4 of 12 sources done",
-    "Schedule View live sweep → Sweeping Last sweep 08:02 1 source failed GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
-  ],
-  "settings-sweep-saved-failure": [
-    "Last read 09:04",
-    "Schedule Read again Last sweep 09:04 1 source failed Next sweep 09:09 GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
-  ],
-  "settings-sweep-not-ready": [
-    "Last read 08:02",
-    "Schedule Open Readiness → Sweep now Last sweep 08:02 1 source failed GitHub budget 4,865 points · resets 09:36 Sources Every 5 min Sign-in · Fleet membership",
-  ],
   "evidence-header-idle": ["Last read 08:02", "Swept 08:02 · next sweep 08:07 Read again"],
   "evidence-header-sweeping": [
     "Last read 08:02 · sweeping, 4 of 12 sources done",
@@ -250,19 +230,6 @@ function geometry(surface: string, width: number): SmokeGeometry[] {
           panel: rect(24, 120, width - 48, 560),
           elements: [rect(42, 130, 300, 44), rect(42, 190, 300, 44), rect(400, 130, 200, 30)],
         };
-      case "sweep-reads":
-        return {
-          rule,
-          width,
-          picker: width === 740 ? "Sweep" : null,
-          card: rect(42, 300, 656, 180),
-          rows: [8, 3, 1].map((count, index) => ({
-            cadence: rect(57, 310 + index * 60, 96, 20),
-            sources: Array.from({ length: count }, (_, at) =>
-              rect(165 + (at % 4) * 120, 310 + index * 60, 110, 20),
-            ),
-          })),
-        };
       case "window":
         return {
           rule,
@@ -276,29 +243,19 @@ function geometry(surface: string, width: number): SmokeGeometry[] {
         return {
           rule,
           viewport: rect(0, 0, width, 800),
-          dialog: rect(
-            (width - Math.min(820, width - 48)) / 2,
-            120,
-            Math.min(820, width - 48),
-            560,
-          ),
+          dialog: rect((width - Math.min(760, width - 48)) / 2, 80, Math.min(760, width - 48), 680),
         };
-      case "overlay-drag": {
-        const settings = surface.startsWith("settings-sweep-");
-        const backdrop = settings ? rect(0, 0, width, 800) : undefined;
+      case "overlay-drag":
         return {
           rule,
-          overlay: settings ? "[role=dialog].settings" : "[data-evidence-page]",
+          overlay: "[data-evidence-page]",
           viewport: rect(0, 0, width, 800),
           regions: [
             { appRegion: "drag", rect: rect(0, 0, width, 44) },
             { appRegion: "no-drag", rect: rect(24, 120, width - 48, 560) },
-            ...(backdrop ? [{ appRegion: "no-drag" as const, rect: backdrop }] : []),
           ],
           targets: [{ label: "Sweep now", rect: rect(width - 240, 130, 180, 30) }],
-          ...(backdrop ? { backdrop } : {}),
         };
-      }
       case "headers":
         return {
           rule,
@@ -512,23 +469,6 @@ it("accepts the terminal smoke report", () => {
   expect(() => assertSmokeReport(JSON.parse(JSON.stringify(report)))).not.toThrow();
 });
 
-it("accepts Sweep headings transformed to uppercase by the rendered stylesheet", () => {
-  expect(() =>
-    assertSmokeViews(
-      report.views.map((shot) =>
-        shot.surface.startsWith("settings-sweep-")
-          ? {
-              ...shot,
-              qualifiers: shot.qualifiers.map((text) =>
-                text.replace(/Schedule|Sources/g, (heading) => heading.toUpperCase()),
-              ),
-            }
-          : shot,
-      ),
-    ),
-  ).not.toThrow();
-});
-
 it.each([
   { version: "v0.1.0" },
   { version: undefined },
@@ -642,19 +582,6 @@ it.each(Object.keys(scheduledQualifiers))(
 );
 
 it.each([
-  ["settings-sweep-idle", "Next sweep 08:07", "Next sweep 08:08"],
-  ["settings-sweep-idle", "4,865 points · resets 09:36", "4,864 points · resets 09:36"],
-  ["settings-sweep-idle", "1 source failed", "0 sources failed"],
-  ["settings-sweep-idle", "Read again", "Sweep unavailable"],
-  ["settings-sweep-healthy", "Sweep now Last", "Read again Last"],
-  ["settings-sweep-healthy", "Next sweep 08:07", "Next sweep 08:08"],
-  ["settings-sweep-sweeping", "→ Sweeping Last", "→ Sweeping · 4 of 12 Last"],
-  ["settings-sweep-sweeping", "View live sweep →", "View sweep →"],
-  ["settings-sweep-saved-failure", "1 source failed", "0 sources failed"],
-  ["settings-sweep-saved-failure", "Next sweep 09:09", "Next sweep 09:08"],
-  ["settings-sweep-saved-failure", "Read again", "Sweep unavailable"],
-  ["settings-sweep-not-ready", "Open Readiness →", "Watch is not ready."],
-  ["settings-sweep-not-ready", "→ Sweep now", "→ Read again"],
   ["evidence-header-idle", "next sweep 08:07", "next sweep 08:08"],
   ["evidence-header-idle", "Read again", "Sweep unavailable"],
   ["evidence-header-sweeping", "Sweeping since 08:07", "Sweeping since 08:06"],
@@ -679,98 +606,6 @@ it.each([
   ).toThrow("Missing state qualifier");
 });
 
-it.each(["1 source failed", "Read again", "Open Readiness →"])(
-  "rejects a healthy Sweep that shows a problem: %s",
-  (problem) => {
-    expect(() =>
-      assertSmokeViews(
-        report.views.map((shot) =>
-          shot.surface === "settings-sweep-healthy"
-            ? {
-                ...shot,
-                qualifiers: [
-                  shot.qualifiers[0],
-                  shot.qualifiers[1]?.replace("Sources", `${problem} Sources`),
-                ],
-              }
-            : shot,
-        ),
-      ),
-    ).toThrow("Healthy Sweep shows a problem");
-  },
-);
-
-it.each(["Schedule", "Last sweep", "GitHub budget", "Sources", "Every 5 min"])(
-  "requires the Sweep section text: %s",
-  (heading) => {
-    expect(() =>
-      assertSmokeViews(
-        report.views.map((shot) =>
-          shot.surface.startsWith("settings-sweep-")
-            ? {
-                ...shot,
-                qualifiers: [shot.qualifiers[0], shot.qualifiers[1]?.replace(heading, "Omitted")],
-              }
-            : shot,
-        ),
-      ),
-    ).toThrow("Missing Sweep section qualifier");
-  },
-);
-
-it.each(["picker", "clipped"] as const)(
-  "uses the shot's 740 px width for the Sweep %s check despite a different measured width",
-  (field) => {
-    expect(() =>
-      assertSmokeViews(
-        report.views.map((shot) =>
-          shot.surface === "settings-sweep-idle" && shot.viewportWidth === 740
-            ? {
-                ...shot,
-                geometry: shot.geometry.map((geometry) =>
-                  geometry.rule === "sweep-reads"
-                    ? {
-                        ...geometry,
-                        width: 900,
-                        picker: field === "picker" ? "Readiness" : geometry.picker,
-                        rows: geometry.rows.map((row) => ({
-                          ...row,
-                          sources:
-                            field === "clipped"
-                              ? row.sources.map((source) => ({
-                                  ...source,
-                                  x: geometry.card.x + geometry.card.width,
-                                }))
-                              : row.sources,
-                        })),
-                      }
-                    : geometry,
-                ),
-              }
-            : shot,
-        ),
-      ),
-    ).toThrow(field === "picker" ? "Sweep picker" : "Sweep source clipped");
-  },
-);
-
-it("rejects a measured Sweep width that differs from its shot with valid picker and folded rows", () => {
-  expect(() =>
-    assertSmokeViews(
-      report.views.map((shot) =>
-        shot.surface === "settings-sweep-idle" && shot.viewportWidth === 740
-          ? {
-              ...shot,
-              geometry: shot.geometry.map((geometry) =>
-                geometry.rule === "sweep-reads" ? { ...geometry, width: 900 } : geometry,
-              ),
-            }
-          : shot,
-      ),
-    ),
-  ).toThrow("Sweep measured width differs from shot");
-});
-
 it.each(Object.keys(scheduledQualifiers))(
   "requires overlay drag geometry on every scheduled capture: %s",
   (surface) => {
@@ -790,43 +625,6 @@ it.each(Object.keys(scheduledQualifiers))(
             ),
           ),
         ).toThrow("Missing geometry rules");
-      }
-    }
-  },
-);
-
-it.each(Object.keys(scheduledQualifiers).filter((surface) => surface.startsWith("settings-")))(
-  "rejects a missing or draggable Sweep Settings backdrop: %s",
-  (surface) => {
-    for (const width of VIEW_WIDTHS) {
-      for (const appearance of ["light", "dark"]) {
-        for (const missing of [true, false]) {
-          expect(() =>
-            assertSmokeViews(
-              report.views.map((shot) =>
-                shot.surface === surface &&
-                shot.viewportWidth === width &&
-                shot.appearance === appearance
-                  ? {
-                      ...shot,
-                      geometry: shot.geometry.map((geometry) =>
-                        geometry.rule === "overlay-drag"
-                          ? missing
-                            ? { ...geometry, backdrop: undefined }
-                            : {
-                                ...geometry,
-                                regions: geometry.regions.filter(
-                                  ({ appRegion }) => appRegion === "drag",
-                                ),
-                              }
-                          : geometry,
-                      ),
-                    }
-                  : shot,
-              ),
-            ),
-          ).toThrow(/backdrop/);
-        }
       }
     }
   },

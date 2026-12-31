@@ -136,16 +136,16 @@ export async function captureAbout(
           await js(`document.querySelector(".shell [data-sidebar-row=settings]").click()`);
           await rendered('document.querySelector("[role=dialog].settings")');
           await js(`{
-            const about = document.querySelector(".settings-nav [data-section=about]");
-            about.focus();
-            about.click();
+            const general = document.querySelector(".settings-tabs [data-section=general]");
+            general.focus();
+            general.click();
           }`);
         }
         await rendered(
-          `document.querySelector("[data-settings-section=about] .about-status[data-update-status=${shown}] .about-words")?.textContent === ${JSON.stringify(words)}`,
+          `document.querySelector("[data-settings-section=general] .about-status[data-update-status=${shown}] .about-clip")?.textContent === ${JSON.stringify(words)}`,
         );
         if (name === "checking")
-          assert.equal(await text("[data-settings-section=about] .about-check"), "Checking");
+          assert.equal(await text("[data-settings-section=general] .about-check"), "Checking");
         await capture(
           `about-${name}-${theme}.png`,
           name === "ready" ? null : "[role=dialog].settings",
@@ -156,7 +156,7 @@ export async function captureAbout(
       state(ready);
       await js(`document.querySelector(".about-primary").click()`);
       await rendered(
-        `document.querySelector("[data-settings-section=about] .about-status[data-update-status=downloaded] [role=status]")?.textContent === "Didn't restart · 0.2.0 is still ready"`,
+        `document.querySelector("[data-settings-section=general] .about-status[data-update-status=downloaded] [role=status]")?.textContent === "Didn't restart · 0.2.0 is still ready"`,
       );
       await capture(
         `about-refused-${theme}.png`,
@@ -171,7 +171,13 @@ export async function captureAbout(
         await js(`document.querySelector(".about-primary").click()`);
         await rendered('document.querySelector("[data-restart-answer=confirm]")');
         assert.equal(
-          await text("[data-restart-answer=confirm] span"),
+          await text("[data-restart-answer=confirm] .about-clip"),
+          name === "known" ? "Restarting stops 2 turns" : "Restarting may stop turns",
+        );
+        assert.equal(
+          await js<string>(
+            `document.querySelector("[data-restart-answer=confirm]").getAttribute("title")`,
+          ),
           name === "known"
             ? "2 turns in progress will be stopped"
             : "Turns in progress may be stopped",
@@ -182,7 +188,7 @@ export async function captureAbout(
           `About, ${name} count (${theme})`,
         );
         await js(
-          `[...document.querySelectorAll("[data-restart-answer=confirm] button")].find(item => item.textContent === "Not yet").click()`,
+          `[...document.querySelectorAll(".about-card button")].find(item => item.textContent === "Not yet").click()`,
         );
         await rendered('!document.querySelector("[data-restart-answer]")');
       }

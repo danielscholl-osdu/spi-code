@@ -65,8 +65,7 @@ Missing rejection evidence fails.
 The fixture clock, pane preferences and sign-in interception
 are removed before the host proof, so they cannot affect its persisted-snapshot
 and supervision checks. The whole capture matrix runs inside `SMOKE_TIMEOUT_MS`.
-Settings → Sweep adds idle, sweeping, saved-with-a-failure and Watch-not-ready
-surfaces; Evidence adds idle and sweeping headers. Schema-valid status, progress
+Evidence adds idle and sweeping sweep headers. Schema-valid status, progress
 and snapshot fixtures pin future next-sweep and budget-reset times. A single
 description of each sweep supplies its source outcomes, observations, retained
 reads, area envelopes and supplemental provenance. A source not due is skipped
@@ -177,7 +176,7 @@ start; the pins store reads that key live while `.v4`, `.v3` and `.v2` are absen
 its services into `.v4` once, so it must never persist the seed on read, and every smoke step that
 writes `.v4` restores it (removes it when it was absent).
 After the captures, `smoke-contrast.ts` measures every visible text on Today (Nov 6, its Forks tab,
-its sweep popover and the three mornings), Upstream, the Line sheet, both Detail forms and Settings' three sections at
+its sweep popover and the three mornings), Upstream, the Line sheet, both Detail forms and Settings' two tabs at
 1440 px, in Warm and Neutral, light and dark, at rest and with every `:hover` target in the style
 sheets forced through CDP. It composites each text's ancestors and fails under AA, on unmeasured
 text, and on a view that measured nothing of its own; the exclusions are listed in the file and

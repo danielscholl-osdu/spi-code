@@ -125,8 +125,8 @@ const cases: [
     "Install",
     { type: "setup.install", payload: { tool: "git" } },
   ],
-  ["git", "installing", null, {}, null, null, null],
-  ["gh", "ready", null, { version: "2.107.0" }, null, null, null],
+  ["git", "installing", null, {}, "Installing", null, null],
+  ["gh", "ready", null, { version: "2.107.0" }, "Ready", null, null],
   [
     "gh",
     "needs-update",
@@ -242,12 +242,12 @@ const withTool = (tool: Tool["tool"], row: Omit<Tool, "tool">): SetupState => {
   setup.tools = setup.tools.map((item) => (item.tool === tool ? { tool, ...row } : item));
   return setup;
 };
-const line = (name: string) =>
-  container.querySelector(`.readiness-row[aria-label="${name}"] .readiness-line`)?.textContent ??
-  null;
+const row = (name: string) => container.querySelector(`.readiness-row[aria-label="${name}"]`);
+const line = (name: string) => row(name)?.querySelector(".readiness-words")?.textContent ?? null;
+const tone = (name: string) => row(name)?.getAttribute("data-tone") ?? null;
 const endButtons = (name: string) =>
   container.querySelectorAll<HTMLButtonElement>(
-    `.readiness-row[aria-label="${name}"] .readiness-head button`,
+    `.readiness-row[aria-label="${name}"] .readiness-end button`,
   );
 
 it("keeps the tool grid in fixed order with the host's reason in each row's hover, a version and no budget row", async () => {
@@ -279,20 +279,23 @@ it("keeps the tool grid in fixed order with the host's reason in each row's hove
   ).toEqual(["Copilot", "git", "gh", "glab"]);
   expect(container.textContent).not.toContain("points left");
   expect(container.textContent).not.toContain("budget");
-  const row = (name: string) => container.querySelector(`.readiness-row[aria-label="${name}"]`);
   for (const name of ["Copilot", "git"]) {
     expect(row(name)?.querySelector("button")).toBeNull();
-    expect(row(name)?.querySelector(".readiness-line")).toBeNull();
-    expect(row(name)?.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("Ready");
+    expect(line(name)).toBe("Ready");
+    expect(tone(name)).toBe("ready");
+    expect(
+      row(name)?.querySelector(".readiness-line[data-tone=ready] .readiness-dot"),
+    ).not.toBeNull();
   }
   expect(row("Copilot")?.getAttribute("title")).toBe("octocat - Business seat");
   expect(row("Copilot")?.textContent).not.toContain("octocat");
   expect(row("git")?.querySelector(".readiness-version")?.textContent).toBe("2.56.0");
   expect(row("gh")?.getAttribute("title")).toBe(setup.tools[1]?.reason);
-  expect(row("glab")?.querySelector(".readiness-more")?.textContent).toBe("Installing");
-  expect(row("glab")?.querySelector("progress")?.getAttribute("aria-label")).toBe(
-    "Installing glab",
-  );
+  expect(line("glab")).toBe("Installing");
+  expect(tone("glab")).toBe("busy");
+  expect(row("glab")?.querySelector(".readiness-spinner")).not.toBeNull();
+  expect(row("glab")?.querySelector(".readiness-dot")).toBeNull();
+  expect(row("glab")?.querySelector("progress")).toBeNull();
   expect(row("glab")?.querySelector("button")).toBeNull();
 });
 
@@ -305,11 +308,10 @@ it.each(["copilot", "gh"] as const)(
     await render();
     const name = tool === "copilot" ? "Copilot" : tool;
     const row = container.querySelector(`.readiness-row[aria-label="${name}"]`);
-    const cancel = () => row?.querySelector<HTMLButtonElement>(".readiness-action");
+    const cancel = () => row?.querySelector<HTMLButtonElement>(".readiness-end button");
     expect(cancel()?.textContent).toBe("Cancel");
-    expect(row?.querySelector(".readiness-line")?.textContent).toBe(
-      "Waiting for you to finish in the browser",
-    );
+    expect(line(name)).toBe("Waiting for you to finish in the browser");
+    expect(tone(name)).toBe("attention");
     const failure = deferredSend();
     send.mockReturnValueOnce(failure.promise);
     await act(async () => {
@@ -427,12 +429,17 @@ it.each(cases)(
     expect(Array.from(endButtons(name), (item) => item.textContent)).toEqual(
       button ? [button] : [],
     );
-    const ready = container.querySelector(
-      `.readiness-row[aria-label="${name}"] [aria-label="Ready"]`,
+    expect(tone(name)).toBe(
+      status === "ready"
+        ? "ready"
+        : status === "installing"
+          ? "busy"
+          : status === "failed"
+            ? "failure"
+            : "attention",
     );
-    expect(!!ready).toBe(status === "ready");
     for (const other of tools.filter((item) => item !== tool))
-      expect(line(label(other))).toBeNull();
+      expect(line(label(other))).toBe("Ready");
     if (!button) return;
     await act(async () => endButtons(name)[0]?.click());
     expect(sent()).toEqual([request]);
@@ -442,7 +449,10 @@ it.each(cases)(
 it.each([
   ["gh holds a classic token", "classic-token", "attention", "classic-token", "Waits on gh"],
   ["gh is missing", "missing", "install", "signed-out", "Waits on gh"],
+  ["gh is installing", "installing", null, "signed-out", "Waits on gh"],
   ["gh failed", "failed", "install", "signed-out", "Waits on gh"],
+  ["gh failed and Copilot failed too", "failed", "install", "failed", "Waits on gh"],
+  ["gh is missing and Copilot has no seat", "missing", "install", "no-seat", "Waits on gh"],
   [
     "gh is only signed out",
     "signed-out",
@@ -462,9 +472,18 @@ it.each([
     await receive("setup.state", setup);
     await render();
     expect(line("Copilot")).toBe(words);
+    expect(tone("Copilot")).toBe(words === "Waits on gh" ? "waiting" : "attention");
     expect(endButtons("Copilot")).toHaveLength(words === "Waits on gh" ? 0 : 1);
   },
 );
+
+it("never offers Copilot an install", async () => {
+  await receive("setup.state", withTool("copilot", { state: "missing", action: "install" }));
+  await render();
+  expect(line("Copilot")).toBe("Not installed");
+  expect(endButtons("Copilot")).toHaveLength(0);
+  expect(row("Copilot")?.querySelector("button")).toBeNull();
+});
 
 it.each([
   ["gh", "Copilot", "Waits for the gh sign-in below"],
@@ -509,10 +528,9 @@ it.each([
     expect(endButtons(name)).toHaveLength(0);
     await progress({ tool: sibling, state: "completed" });
     await receive("setup.state", state());
-    const row = container.querySelector(`.readiness-row[aria-label="${name}"]`);
-    expect(row?.querySelector('[aria-label="Ready"]')).not.toBeNull();
-    expect(row?.querySelector('[role="alert"]')).toBeNull();
-    expect(line(name)).toBeNull();
+    expect(tone(name)).toBe("ready");
+    expect(row(name)?.querySelector('[role="alert"]')).toBeNull();
+    expect(line(name)).toBe("Ready");
     expect(watchStore.getState().signinOutcome[tool]).toBeUndefined();
     await receive("setup.state", state({ state: "signed-out", action: "signin" }));
     expect(line(name)).toBe(signedOut);
@@ -746,8 +764,12 @@ it("sends the pasted glab token with Sign in as a schema-valid setup.signin", as
   await receive("setup.state", state({ state: "signed-out", action: "signin" }));
   await render();
   expect(glab().button.textContent).toBe("Sign in");
-  expect(glab().field.placeholder).toBe("");
-  expect(glab().row.querySelector("label")?.textContent).toBe("GitLab token");
+  expect(glab().field.placeholder).toBe("Paste a token");
+  expect(glab().field.getAttribute("aria-label")).toBe("GitLab token");
+  expect(glab().field.closest(".readiness-row > .readiness-token")).not.toBeNull();
+  expect(glab().row.querySelector(".readiness-token-hint")?.textContent).toBe(
+    "Needs api or read_api · Create token ↗",
+  );
   await paste(` ${token} `);
   await act(async () => glab().button.click());
   expect(sent()).toEqual([{ type: "setup.signin", payload: { tool: "glab", token } }]);
@@ -885,10 +907,15 @@ it("keeps the token in its field, and nowhere else, when GitLab gave no answer",
   await progress({ tool: "glab", state: "failed", reason: "GitLab did not accept that token." });
   // The row is still the one no read could judge.
   expect(line()).toBe(`Failed · ${full}`);
-  expect(alert()).toBe("GitLab did not accept that token.");
+  expect(alert()).toBe("GitLab didn't accept that token");
+  expect(glab().row.querySelector(".readiness-token-error")?.textContent).toBe(
+    "GitLab didn't accept that token",
+  );
+  expect(glab().row.querySelector(".readiness-token-hint")).toBeNull();
   expect(glab().field.value).toBe("");
   expect(glab().field.disabled).toBe(false);
   expect(glab().field.getAttribute("aria-invalid")).toBe("true");
+  expect(glab().field.placeholder).toBe("Paste a new token");
 });
 
 it.each(["failed", "completed"])(
@@ -1116,7 +1143,7 @@ it("always shows a supplied attention reason only once", async () => {
     state({ state: "failed", action: "attention", reason: "Install failed" }),
   );
   await render();
-  const row = container.querySelector('.readiness-row[aria-label="Copilot"]');
+  const row = container.querySelector('.readiness-row[aria-label="git"]');
   expect(row?.textContent?.split("Install failed")).toHaveLength(2);
   await act(async () => row?.querySelector<HTMLButtonElement>("button")?.click());
   expect(row?.textContent?.split("Install failed")).toHaveLength(2);
@@ -1174,8 +1201,17 @@ it("shows live device codes independently for each tool, then fixed errors and c
   }
   expect(copy.mock.calls).toEqual([["ABCD-1234"]]);
   expect(
-    container.querySelector('.readiness-row[aria-label="gh"] .readiness-action')?.textContent,
+    container.querySelector('.readiness-row[aria-label="gh"] .readiness-device .readiness-ghost')
+      ?.textContent,
   ).toBe("Cancel");
+  expect(line("gh")).toBe("Enter this code at github.com");
+  expect(tone("gh")).toBe("attention");
+  expect(row("gh")?.querySelector(".readiness-device .readiness-code")).not.toBeNull();
+  expect(line("Copilot")).toBe("Waits for the gh sign-in below");
+  expect(tone("Copilot")).toBe("waiting");
+  expect(line("glab")).toBe("Starting sign-in");
+  expect(tone("glab")).toBe("busy");
+  expect(row("glab")?.querySelector(".readiness-spinner")).not.toBeNull();
   await progress({ tool: "gh", state: "waiting" });
   expect(container.querySelector<HTMLInputElement>("input")?.value).toBe("ABCD-1234");
   await progress({
@@ -1206,7 +1242,7 @@ it("clears interrupted sign-in on reconnect so Sign in is enabled again", async 
   });
   await render();
   const cancel = container.querySelector<HTMLButtonElement>(
-    '.readiness-row[aria-label="gh"] .readiness-action',
+    '.readiness-row[aria-label="gh"] .readiness-device .readiness-ghost',
   );
   expect(cancel?.disabled).toBe(false);
   expect(cancel?.textContent).toBe("Cancel");
@@ -1245,13 +1281,13 @@ it.each([
   await act(async () => button?.click());
   expect(container.textContent).toContain("Could not copy. Select and copy the text manually.");
 });
-it("opens Settings on Readiness when the first host state is not ready and gates every Watch route with its reason", async () => {
+it("opens Settings on General when the first host state is not ready and gates every Watch route with its reason", async () => {
   await render(<Shell />);
   await receive("setup.state", state());
   const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
   expect(
     dialog()?.querySelector("[data-settings-section]")?.getAttribute("data-settings-section"),
-  ).toBe("readiness");
+  ).toBe("general");
   expect(dialog()?.querySelector(".readiness-group")).not.toBeNull();
   expect(container.querySelector("main h1")?.textContent).toBe("Today");
   await act(async () =>

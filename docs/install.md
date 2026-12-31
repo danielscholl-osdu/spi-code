@@ -49,7 +49,7 @@ In v0.1.0, a thread on Windows asks and reads only. Copilot has no file tools th
 
 You need a GitHub account with a Copilot seat and access to the SPI forks you run. Upstream views also need a GitLab account on `community.opengroup.org`.
 
-On first launch, Settings opens on Readiness. It lists anything still missing, such as the GitHub CLI (`gh`), the GitLab CLI (`glab`) or a sign-in, with one action to fix each. Readiness installs `gh` and `glab` itself, so you don't need to install them first.
+On first launch, Settings opens on General. Its Tools card lists anything still missing, such as the GitHub CLI (`gh`), the GitLab CLI (`glab`) or a sign-in, with one action to fix each. Settings installs `gh` and `glab` itself, so you don't need to install them first.
 
 ## Updates
 

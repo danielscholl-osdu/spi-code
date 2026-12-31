@@ -1395,11 +1395,11 @@ export async function assertRenderedContrast(
     }`);
     await rendered(window, 'document.querySelector("[role=dialog].settings")');
     const section = async (name: string) => {
-      await js(`document.querySelector(".settings-nav [data-section=${name}]").click()`);
+      await js(`document.querySelector(".settings-tabs [data-section=${name}]").click()`);
       await rendered(window, `document.querySelector("[data-settings-section=${name}]")`);
     };
     for (const { palette, theme } of SHADES) {
-      await section("appearance");
+      await section("general");
       const inputs = [
         `input[name="settings-theme"][value="${theme}"]`,
         `input[name="settings-palette"][value="${palette}"]`,
@@ -1417,11 +1417,11 @@ export async function assertRenderedContrast(
         written.get(`${palette}/${theme}`),
         `Shading ${palette}/${theme} in place must write what Settings > Appearance writes`,
       );
-      for (const name of ["appearance", "readiness", "models", "sweep"] as const) {
-        if (name !== "appearance") await section(name);
+      for (const name of ["general", "models"] as const) {
+        if (name !== "general") await section(name);
         if (name === "models") {
           fixture(window, "models.result", MODELS);
-          await rendered(window, 'document.querySelector(".models-group [role=switch]")');
+          await rendered(window, 'document.querySelector(".models-maker [role=switch]")');
         }
         for (const state of STATES)
           await hovered(state, () =>

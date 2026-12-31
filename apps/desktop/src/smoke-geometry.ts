@@ -29,16 +29,6 @@ export type SmokeGeometry =
   | { rule: "settings"; viewport: SmokeRect; dialog: SmokeRect }
   | { rule: "sweep-visible"; viewport: SmokeRect; panel: SmokeRect; elements: SmokeRect[] }
   | {
-      rule: "sweep-reads";
-      width: number;
-      picker: string | null;
-      /** The Sources card, with each interval's label and its sources. */
-      card: SmokeRect;
-      rows: { cadence: SmokeRect; sources: SmokeRect[] }[];
-      /** Device pixels per CSS pixel; 1 when the probe did not say. */
-      scale?: number;
-    }
-  | {
       rule: "failed-reads";
       section: SmokeRect;
       panel: SmokeRect;
@@ -189,13 +179,7 @@ export function inDragShape(regions: readonly SmokeAppRegion[], target: SmokeRec
   return false;
 }
 
-/** The eleven areas and Release lines. */
-const SWEEP_SOURCE_COUNT = 12;
-
-export function assertSmokeGeometry(
-  value: unknown,
-  viewportWidth?: number,
-): asserts value is SmokeGeometry {
+export function assertSmokeGeometry(value: unknown): asserts value is SmokeGeometry {
   record(value);
   switch (value.rule) {
     case "sweep-visible": {
@@ -210,44 +194,6 @@ export function assertSmokeGeometry(
           `Sweep element outside panel: ${JSON.stringify(value)}`,
         );
       }
-      break;
-    }
-    case "sweep-reads": {
-      assert(
-        typeof value.width === "number" && Number.isFinite(value.width),
-        "Sweep width missing",
-      );
-      rect(value.card);
-      assert(Array.isArray(value.rows) && value.rows.length > 0, "Sweep source rows missing");
-      const narrow = (viewportWidth ?? value.width) === 740;
-      if (narrow) assert.equal(value.picker, "Sweep", "Sweep picker must read Sweep");
-      assert(
-        value.card.x >= -0.02 && value.card.x + value.card.width <= value.width + 0.02,
-        `Sweep sources wider than the window: ${JSON.stringify(value.card)}`,
-      );
-      let sources = 0;
-      for (const row of value.rows) {
-        record(row);
-        rect(row.cadence);
-        assert(Array.isArray(row.sources) && row.sources.length > 0, "Sweep row has no sources");
-        for (const item of [row.cadence, ...row.sources]) {
-          rect(item);
-          assert(contains(value.card, item), `Sweep source clipped: ${JSON.stringify(item)}`);
-        }
-        sources += row.sources.length;
-      }
-      assert.equal(sources, SWEEP_SOURCE_COUNT, "Sweep sources missing");
-      // innerWidth is whole CSS pixels of a window sized in whole device pixels: 741 for 740 at 150%, 902 for 900 at 125%.
-      const scale = value.scale ?? 1;
-      assert(
-        typeof scale === "number" && Number.isFinite(scale) && scale > 0,
-        "Sweep scale invalid",
-      );
-      if (viewportWidth !== undefined)
-        assert(
-          Math.abs(value.width - viewportWidth) <= (scale % 1 ? 2 : 1),
-          `Sweep measured width differs from shot: ${value.width} for ${viewportWidth} at ${scale}x`,
-        );
       break;
     }
     case "failed-reads": {
@@ -317,7 +263,7 @@ export function assertSmokeGeometry(
       rect(value.viewport);
       rect(value.dialog);
       const { viewport, dialog } = value;
-      assert(dialog.width <= 860.02 && dialog.height <= 600.02, "Settings exceeds 860 x 600");
+      assert(dialog.width <= 760.02 && dialog.height <= 680.02, "Settings exceeds 760 x 680");
       for (const margin of [
         dialog.x - viewport.x,
         dialog.y - viewport.y,

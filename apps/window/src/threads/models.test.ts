@@ -184,6 +184,22 @@ it("keeps stars, hidden models and the start model in step, across a reload", ()
   expect(readModelPrefs()).toEqual({ starred: ["b", "a"], hidden: [], start: AUTO });
 });
 
+it("says where hiding took a star from, and puts it back there when asked", () => {
+  for (const id of ["a", "b", "c"]) toggleStar(id);
+  expect(showModel("b", false)).toBe(1);
+  expect(showModel("d", false)).toBe(-1);
+  expect(readModelPrefs().starred).toEqual(["a", "c"]);
+  expect(showModel("b", true, 1)).toBe(-1);
+  expect(readModelPrefs()).toEqual({ starred: ["a", "b", "c"], hidden: ["d"], start: AUTO });
+  showModel("c", false);
+  showModel("c", true, 9);
+  expect(readModelPrefs().starred).toEqual(["a", "b", "c"]);
+  showModel("d", true);
+  expect(readModelPrefs()).toEqual({ starred: ["a", "b", "c"], hidden: [], start: AUTO });
+  showModel("b", true);
+  expect(readModelPrefs().starred).toEqual(["a", "b", "c"]);
+});
+
 it.each(["{not json", "[]", "null", '{"starred":"a","hidden":[1,""],"start":3}'])(
   "reads damaged choices %s as none",
   (raw) => {

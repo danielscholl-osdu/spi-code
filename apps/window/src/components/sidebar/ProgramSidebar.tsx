@@ -441,7 +441,7 @@ export function ProgramSidebar({
   sweep?: ReactNode;
 }) {
   const body = useStore(store, (state) => state.snapshot?.body);
-  const dot = readinessDot(useStore(store, (state) => state.setup));
+  const dot = useStore(store, readinessDot);
   const tree = body?.tree;
   const strip = body ? selectStrip(body) : undefined;
   const now = useNow(30_000, syncDeadline(strip?.nextSync, Date.now()));

@@ -104,6 +104,8 @@ type ThreadsState = {
   catalog: ModelCatalogResult | null;
   /** Why the last read of Copilot's models failed; the catalog read before it stays. */
   catalogFailure: string | null;
+  /** When the window received the catalog it holds. */
+  catalogAt: number | null;
   choices: Readonly<Record<string, ModelChoice>>;
   draft: Draft | null;
   /** The row or popover open now, which ⌘N carries. */
@@ -620,6 +622,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
       started: {},
       catalog: null,
       catalogFailure: null,
+      catalogAt: null,
       choices: {},
       draft: null,
       target: null,
@@ -1002,7 +1005,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
           reply.payload.tool === "gh" &&
           (reply.payload.state === "completed" || reply.payload.state === "failed")
         ) {
-          set({ catalog: null, catalogFailure: null });
+          set({ catalog: null, catalogFailure: null, catalogAt: null });
           get().listModels();
           return;
         }
@@ -1044,7 +1047,8 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
         }
         if (reply.type === "threads.result") {
           setListed(reply.payload.threads);
-        } else if (reply.type === "models.result") set({ catalog: reply.payload });
+        } else if (reply.type === "models.result")
+          set({ catalog: reply.payload, catalogAt: Date.now() });
         else if (reply.type === "thread.events") {
           const { threadId, events } = reply.payload;
           if (get().deleted[threadId]) return;

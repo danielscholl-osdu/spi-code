@@ -1,12 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useEffect, useState } from "react";
-import { Icon, type IconName } from "../components/icons/Icon.js";
-import { Time } from "../time.js";
+import { type ReactNode, useEffect, useState } from "react";
+import { Icon } from "../components/icons/Icon.js";
+import { clockTime } from "../time.js";
 import {
   aboutSays,
   RELEASES,
+  restartWords,
   showsCheck,
   type UpdateSnapshot,
   updateStore,
@@ -19,7 +20,7 @@ const COPIED_MS = 1500;
 
 function AppMark() {
   return (
-    <svg className="about-mark" viewBox="0 0 128 128" width="48" height="48" aria-hidden="true">
+    <svg className="about-mark" viewBox="0 0 128 128" width="40" height="40" aria-hidden="true">
       <rect width="128" height="128" rx="29" fill="#10242F" />
       <g transform="translate(1 1)">
         <rect x="34" y="29" width="14" height="78" rx="7" fill="#009C87" />
@@ -38,6 +39,7 @@ function AppMark() {
   );
 }
 
+/** The version, which copies itself and its commit; the commit shows only in the hover. */
 function Version({ snapshot }: { snapshot: UpdateSnapshot | null }) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
@@ -46,11 +48,13 @@ function Version({ snapshot }: { snapshot: UpdateSnapshot | null }) {
     return () => clearTimeout(timer);
   }, [copied]);
   if (!snapshot) return <span className="about-version">Not read</span>;
-  const text = `${snapshot.version}${snapshot.dev ? " dev" : ""} · ${snapshot.commit}`;
+  const version = `${snapshot.version}${snapshot.dev ? " dev" : ""}`;
+  const text = `${version} · ${snapshot.commit}`;
   return (
     <button
       type="button"
       className="about-version"
+      title={`Copy ${text}`}
       aria-label={copied ? "Copied" : `Copy version ${text}`}
       onClick={async () => {
         try {
@@ -60,152 +64,173 @@ function Version({ snapshot }: { snapshot: UpdateSnapshot | null }) {
         }
       }}
     >
-      {copied ? "Copied" : text}
-      <Icon name="copy" size={13} />
+      {version}
+      <Icon name={copied ? "check" : "copy"} size={12} />
     </button>
   );
 }
 
-const STATUS_ICON: Partial<Record<UpdateSnapshot["status"], IconName>> = {
-  "up-to-date": "check",
-  available: "download",
-  downloading: "download",
-  downloaded: "download",
-  error: "circleX",
+const DOT: Partial<Record<UpdateSnapshot["status"], string>> = {
+  "up-to-date": "ok",
+  downloaded: "accent",
+  error: "error",
 };
 
-/** The bar under the card: one statement about the update, and at most its own action. */
-function Status() {
+/** About's one status line beside the version, and the action on the card's right. */
+function useStatus(): { line: ReactNode; action: ReactNode } {
   const { snapshot, settled, answer } = useUpdates();
   const store = updateStore();
   if (!snapshot)
-    return (
-      <div className="about-status">
-        <span className="about-words" data-tone="muted">
+    return {
+      line: (
+        <span className="about-status" data-tone="muted">
           Not read
         </span>
-      </div>
-    );
+      ),
+      action: null,
+    };
+  const checking = snapshot.status === "checking";
+  const check = showsCheck(snapshot) ? (
+    <button
+      type="button"
+      className="about-button about-check"
+      title={
+        settled?.status === "up-to-date"
+          ? `Last checked ${clockTime(settled.checkedAt, { hint: false })}`
+          : undefined
+      }
+      disabled={checking || snapshot.status === "disabled"}
+      onClick={() => store.check()}
+    >
+      {checking ? "Checking" : "Check for updates"}
+    </button>
+  ) : null;
   const shown = answer?.place === "about" ? answer.answer : null;
   const ready = snapshot.status === "downloaded" ? snapshot.updateVersion : null;
   if (ready && shown?.kind === "confirm")
-    return (
-      <div className="about-status" data-update-status="downloaded" data-restart-answer="confirm">
-        <span className="about-words" data-tone="warning">
-          {warningWords(shown.count)}
+    return {
+      line: (
+        <span
+          className="about-status"
+          data-tone="warning"
+          data-restart-answer="confirm"
+          role="alert"
+          title={warningWords(shown.count)}
+        >
+          <span className="about-dot" aria-hidden />
+          <span className="about-clip">{restartWords(shown.count)}</span>
         </span>
-        <span className="about-spacer" />
-        <button type="button" className="about-primary" onClick={() => void store.confirm()}>
-          Restart now
-        </button>
-        <button type="button" onClick={store.notYet}>
-          Not yet
-        </button>
-      </div>
-    );
+      ),
+      action: (
+        <span className="about-actions">
+          <button
+            type="button"
+            className="about-button about-warning"
+            onClick={() => void store.confirm()}
+          >
+            Restart now
+          </button>
+          <button type="button" className="about-button about-wide" onClick={store.notYet}>
+            Not yet
+          </button>
+        </span>
+      ),
+    };
   const { said, text, tone } = aboutSays(snapshot, settled);
-  const icon = STATUS_ICON[said.status];
   const failed = said.status === "error" ? said.updateVersion : undefined;
-  return (
-    <div className="about-status" data-update-status={said.status}>
-      {icon && <Icon name={icon} size={15} className="about-status-icon" />}
-      {said.status === "disabled" && said.reason === "switch" ? (
-        <span className="about-words" data-tone="muted">
-          Updates off · <code>SPI_CODE_DISABLE_AUTO_UPDATE</code> is set
-        </span>
-      ) : ready && shown?.kind === "refused" ? (
-        <span className="about-words" data-tone="muted" role="status">
-          Didn't restart · {ready} is still ready
-        </span>
-      ) : (
-        <span className="about-words" data-tone={tone}>
-          {text}
-        </span>
+  const words =
+    said.status === "disabled" && said.reason === "switch" ? (
+      <>
+        Updates off · <code>SPI_CODE_DISABLE_AUTO_UPDATE</code> is set
+      </>
+    ) : ready && shown?.kind === "refused" ? (
+      `Didn't restart · ${ready} is still ready`
+    ) : (
+      text
+    );
+  const line = (
+    <span
+      className="about-status"
+      data-update-status={said.status}
+      data-tone={ready && shown?.kind === "refused" ? "muted" : tone}
+    >
+      {said.status !== "available" && said.status !== "downloading" && (
+        <span className="about-dot" data-dot={DOT[said.status]} aria-hidden />
       )}
-      {said.status === "up-to-date" && (
-        <span className="about-checked">
-          · checked <Time at={said.checkedAt} hint={false} />
-        </span>
-      )}
+      <span
+        className="about-clip"
+        role={ready && shown?.kind === "refused" ? "status" : undefined}
+        title={typeof words === "string" ? words : undefined}
+      >
+        {words}
+      </span>
       {said.status === "downloading" && (
         <>
           <progress className="about-progress" max={100} value={said.percent} />
-          <span className="about-checked">{Math.round(said.percent)}%</span>
+          <span className="about-percent">{Math.round(said.percent)}%</span>
+        </>
+      )}
+      {ready && (
+        <>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            className="about-link"
+            onClick={() => void window.spi?.openExternal(`${RELEASES}${ready}`)}
+          >
+            Release notes ↗
+          </button>
         </>
       )}
       {failed && (
-        <button
-          type="button"
-          className="about-link"
-          onClick={() => void window.spi?.openExternal(`${RELEASES}${failed}`)}
-        >
-          Release page ↗
-        </button>
+        <>
+          <span aria-hidden>·</span>
+          <button
+            type="button"
+            className="about-link"
+            onClick={() => void window.spi?.openExternal(`${RELEASES}${failed}`)}
+          >
+            Release page ↗
+          </button>
+        </>
       )}
-      <span className="about-spacer" />
-      {ready && (
-        <button
-          type="button"
-          className="about-primary"
-          disabled={shown?.kind === "asking" || shown?.kind === "restarting"}
-          onClick={() => store.ask("about")}
-        >
-          Restart to update
-        </button>
-      )}
-    </div>
+    </span>
   );
-}
-
-function LinkRow({ icon, label, onClick }: { icon: IconName; label: string; onClick(): void }) {
-  return (
-    <button type="button" className="about-row" onClick={onClick}>
-      <span className="about-tile" aria-hidden>
-        <Icon name={icon} size={17} />
-      </span>
-      <span className="about-row-label">{label}</span>
-      <Icon name="external" size={16} className="about-row-out" />
+  const action = ready ? (
+    <button
+      type="button"
+      className="about-button about-primary about-wide"
+      disabled={shown?.kind === "asking" || shown?.kind === "restarting"}
+      onClick={() => store.ask("about")}
+    >
+      Restart to update
     </button>
+  ) : (
+    check
   );
+  return { line, action };
 }
 
 /** About: which copy is running and whether a newer one is ready. It never interrupts. */
 export function AboutSection() {
   const { snapshot } = useUpdates();
   const store = updateStore();
-  const checking = snapshot?.status === "checking";
+  const { line, action } = useStatus();
   return (
-    <>
-      <div className="about-card">
-        <div className="about-head">
-          <AppMark />
-          <div className="about-name">
-            <h2>SPI Code</h2>
-            <Version snapshot={snapshot} />
-          </div>
-          {showsCheck(snapshot) && (
-            <button
-              type="button"
-              className="about-check"
-              disabled={!snapshot || checking || snapshot.status === "disabled"}
-              onClick={() => store.check()}
-            >
-              {checking ? "Checking" : "Check for updates"}
-            </button>
-          )}
+    <section className="about-card" aria-label="SPI Code">
+      <AppMark />
+      <div className="about-name">
+        <h2>SPI Code</h2>
+        <div className="about-line">
+          <Version snapshot={snapshot} />
+          <span aria-hidden>·</span>
+          {line}
         </div>
-        <Status />
+        <button type="button" className="about-notices" onClick={store.notices}>
+          Third-party notices ↗
+        </button>
       </div>
-      <div className="about-links">
-        {snapshot && !snapshot.dev && (
-          <LinkRow
-            icon="fileText"
-            label="Release notes"
-            onClick={() => void window.spi?.openExternal(`${RELEASES}${snapshot.version}`)}
-          />
-        )}
-        <LinkRow icon="scale" label="Third-party notices" onClick={store.notices} />
-      </div>
-    </>
+      {action}
+    </section>
   );
 }

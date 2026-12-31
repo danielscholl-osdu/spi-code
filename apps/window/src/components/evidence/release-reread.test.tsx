@@ -14,11 +14,7 @@ import {
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { SweepSection } from "../../settings/SweepSection.js";
-import { createWatchStore, type Snapshot } from "../../store/watch.js";
-import { clockTime } from "../../time.js";
 import { sweepSegment } from "../capsule/sweep.js";
-import { sweepStatus } from "../sweep/test-helper.js";
 import { SweepEvidence } from "./EvidenceTab.js";
 import type { SweepLineSnapshot } from "./SweepLine.js";
 
@@ -94,29 +90,17 @@ async function render(node: ReactNode) {
   };
 }
 
-/** Release lines as Evidence, the footer sweep and Settings → Sweep show them. */
+/** Release lines as Evidence and the footer sweep show them. */
 async function shown({ body, progress }: { body: Body; progress: SweepProgress }) {
-  const store = createWatchStore(() => {});
-  store.setState({
-    snapshot: { cursor: 1, body: body as unknown as Snapshot["body"] },
-    sweep: sweepStatus({ nextSweepAt: null, resetAt: null }),
-    progress: null,
-    completed: progress,
-  });
   const view = await render(
-    <>
-      <SweepEvidence snapshot={body} sweep={null} completed={progress} now={now} />
-      <SweepSection store={store} onViewSweep={() => {}} onOpenReadiness={() => {}} />
-    </>,
+    <SweepEvidence snapshot={body} sweep={null} completed={progress} now={now} />,
   );
   const { container } = view;
   const row = container.querySelector('.sweep-row[data-source="releases"]');
-  const settings = container.querySelector('.sweep-source[data-source="releases"]');
   const result = {
     evidence: [row?.getAttribute("data-tone"), row?.querySelector(".sweep-outcome")?.textContent],
     line: container.querySelector('[data-evidence="sweep"] .evidence-line')?.textContent,
     header: sweepSegment(body, null, null, now).sentence,
-    settings: [settings?.getAttribute("data-tone"), settings?.getAttribute("aria-label")],
   };
   await view.cleanup();
   return result;
@@ -132,15 +116,11 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it("shows Release lines read by this sweep as read just now in Evidence, the header and Settings", async () => {
+it("shows Release lines read by this sweep as read just now in Evidence and the header", async () => {
   const view = await shown(sweep());
   expect(view.evidence).toEqual(["ok", "read · <1\u00a0s"]);
   expect(view.line).toBe("all fresh");
   expect(view.header).not.toContain("stale");
-  expect(view.settings).toEqual([
-    "ok",
-    `Release lines. Read ${clockTime(recorded.now, { now, hint: false })}`,
-  ]);
 });
 
 it("still calls Release lines stale when a sweep skips them and their last read is over two hours old", async () => {
@@ -151,8 +131,4 @@ it("still calls Release lines stale when a sweep skips them and their last read 
   ]);
   expect(view.line).toContain("release lines stale");
   expect(view.header).toContain("1 stale");
-  expect(view.settings).toEqual([
-    "warn",
-    `Release lines · last read ${clockTime(new Date(read - 14 * HOUR).toISOString(), { now, hint: false })}`,
-  ]);
 });

@@ -3,13 +3,11 @@
 
 import { type ViewSnapshot, ViewSnapshotSchema } from "@spi-code/contracts";
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it } from "vitest";
 import { readFixture } from "../../../../scripts/watch-generated.mjs";
-import { watchStore } from "../store/watch.js";
 import { fixtureLoader } from "../test-utils/harness.js";
 import { WATCH_SNAPSHOTS } from "../test-utils/watch-fixtures.test-helper.js";
 import { plainTitle } from "../text.js";
-import { clockTime } from "../time.js";
 import snapshot1116 from "../views/today/snapshot-1116.json?raw";
 import {
   assertRules,
@@ -20,13 +18,6 @@ import {
   todayLabelled,
   violations,
 } from "./text-rules.test-helper.js";
-
-const sweepSchedule = {
-  sweepMs: 300_000,
-  gitlabMs: 1_800_000,
-  securityMs: 1_800_000,
-  releasesMs: 3_600_000,
-};
 
 const loadFixture = fixtureLoader(readFixture);
 const snapshots = WATCH_SNAPSHOTS.map((name) => ({ name, body: loadFixture(name) }));
@@ -102,55 +93,17 @@ it("labels an incomplete sweep without exposing its internal state name", async 
   assertRules("Incomplete sweep");
 });
 
-it("reads the Sweep budget reset and the sweep line as local clock times with ISO attributes", async () => {
+it("reads the sweep line's time with an ISO attribute", async () => {
   const body = snapshots[0]?.body;
   if (!body) throw new Error("Missing snapshot");
-  // 23:50 in Chicago, so the reset falls on the next local day there.
-  const now = Date.parse("2026-11-08T05:50:00Z");
-  const resetAt = new Date(now + 32 * 60_000).toISOString();
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(now);
-  try {
-    await open(body);
-    await act(async () =>
-      container.querySelector<HTMLButtonElement>('[data-sidebar-row="settings"]')?.click(),
-    );
-    await act(async () =>
-      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] .settings-nav button')]
-        .find((button) => button.textContent === "Sweep")
-        ?.click(),
-    );
-    await act(async () =>
-      watchStore.setState({
-        sweep: {
-          remaining: 5,
-          floor: 10,
-          resetAt,
-          deferredAreas: [],
-          nextSweepAt: null,
-          schedule: sweepSchedule,
-          lastSweep: null,
-        },
-      }),
-    );
-    const reset = [...document.querySelectorAll('[role="dialog"] time')].find(
-      (time) => time instanceof HTMLTimeElement && time.dateTime === resetAt,
-    );
-    expect(reset?.textContent).toBe(clockTime(resetAt, { now, hint: false }));
-    expect(reset?.textContent).toMatch(/^(\d\d-\d\d )?\d\d:\d\d$/);
-    expect(clockTime(resetAt, { now, timeZone: "America/Chicago" })).toBe(
-      "11-08 00:22 (in 32\u00a0min)",
-    );
-    await act(async () => container.querySelector<HTMLElement>("[data-sweep-line]")?.click());
-    expect(
-      document
-        .querySelector("[data-sweep-popover] .capsule-pop-title time")
-        ?.getAttribute("datetime"),
-    ).toBe(body.sweptAt);
-    assertRules("Sweep with a budget reset");
-  } finally {
-    vi.useRealTimers();
-  }
+  await open(body);
+  await act(async () => container.querySelector<HTMLElement>("[data-sweep-line]")?.click());
+  expect(
+    document
+      .querySelector("[data-sweep-popover] .capsule-pop-title time")
+      ?.getAttribute("datetime"),
+  ).toBe(body.sweptAt);
+  assertRules("Sweep line popover");
 });
 
 it("cleans a Today line's headline of its job emoji", async () => {

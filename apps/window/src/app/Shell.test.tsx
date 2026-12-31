@@ -677,7 +677,7 @@ it("opens the sweep's Evidence when desktop main routes the tray's View sweep, a
   }
 });
 
-it("closes Settings before View sweep opens the sweep's Evidence, and opens Readiness for a can't-read click", async () => {
+it("closes Settings when a route opens the sweep's Evidence, and opens General for Readiness and About", async () => {
   const previousState = watchStore.getState();
   let route: ((destination: unknown) => void) | undefined;
   const harness = installSpi({
@@ -713,16 +713,13 @@ it("closes Settings before View sweep opens the sweep's Evidence, and opens Read
       document.querySelector("[data-settings-section]")?.getAttribute("data-settings-section");
     await act(async () => route?.({ to: "readiness" }));
     expect(settings()).not.toBeNull();
-    expect(section()).toBe("readiness");
-    const sweepButton = [
-      ...document.querySelectorAll<HTMLButtonElement>(".settings-nav-item"),
-    ].find((button) => button.textContent === "Sweep");
-    await act(async () => sweepButton?.click());
-    expect(section()).toBe("sweep");
-    await act(async () => route?.({ to: "readiness" }));
-    expect(section()).toBe("readiness");
+    expect(section()).toBe("general");
+    await act(async () =>
+      document.querySelector<HTMLButtonElement>('[role="tab"][data-section="models"]')?.click(),
+    );
+    expect(section()).toBe("models");
     await act(async () => route?.({ to: "about" }));
-    expect(section()).toBe("about");
+    expect(section()).toBe("general");
   } finally {
     await act(async () => root.unmount());
     agent.mockRestore();

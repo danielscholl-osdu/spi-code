@@ -90,8 +90,8 @@ ids; the renderer extends IdentifierSchema locally, without changing contracts.
 Banners use bounded, single-line item titles, truncate by code point, redact
 credential shapes and absolute/home paths, and never read diagnostic fields.
 Readiness shows Copilot, git, gh and glab in that order, with no action on ready
-rows. Settings → Sweep holds the GitHub API budget; Readiness keeps a one-line
-link to it. Sign-in codes and GitLab tokens stay in their own
+rows. Settings does not show the GitHub API budget; Evidence names each read it
+holds back and when it resumes. Sign-in codes and GitLab tokens stay in their own
 fields; waiting gh and Copilot sign-ins offer Cancel. Check all stays disabled
 until its request-correlated `setup.state` arrives after the budget read. An
 uncorrelated readiness refresh can update the Checked time without unlocking

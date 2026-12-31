@@ -38,7 +38,7 @@ These rules hold in every place: the top row, the sidebar's frame, the panes and
 
 Top to bottom: its part of the top row; Find or ask (⌘K) with the New thread button beside it (⌘N), which opens the scope picker; Today, Rollout while there is one, and Upstream; a thin rule with no label; the services; Other threads while it holds one; the Settled list; the notice slot; the footer. The rows, their marks, pins and folds are on [Today](spi-code-today.md).
 
-- The footer is 44 px tall: the gear at its start and the sweep at its end. The gear opens Settings, and carries a dot only when Readiness is known to need the operator: amber, or red when a tool failed.
+- The footer is 44 px tall: the gear at its start and the sweep at its end. The gear opens Settings, and carries a dot only when a tool in Settings is known to need the operator: amber, or red when a tool failed. It reads the same rule as the Settings chip.
 - The notice slot above the footer holds one band. A pin's "Unpinned partition · Undo" keeps the slot for its 8 s; a ready update's band waits until Undo clears, and is neither lost nor stacked beside it. While the sidebar is out of sight the Undo notice shows at the window's bottom left instead.
 - While the sidebar is hidden or off-canvas its toggle carries one dot: error when an Interrupt is open, a sidebar mark is error or the sweep failed; otherwise warning when a mark or the sweep is warning; otherwise work while a thread's job runs. Error wins, then warning. While jobs run the toggle's name counts them, so the dot is never the only sign. An unread sweep adds nothing. The dot reads only what the sidebar itself would show.
 

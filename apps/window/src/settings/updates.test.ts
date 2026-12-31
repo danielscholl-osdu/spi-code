@@ -6,10 +6,12 @@ import {
   aboutSays,
   createUpdateStore,
   DISMISSED_KEY,
+  restartWords,
   type Slot,
   showsCheck,
   type UpdateBridge,
   type UpdateSnapshot,
+  warningWords,
 } from "./updates.js";
 
 const build = { version: "0.1.0", commit: "1713713", dev: false };
@@ -355,3 +357,15 @@ it("closes the warning on Not yet and drops an answer once another version repla
   await store.confirm();
   expect(updates.restartToUpdate).toHaveBeenCalledTimes(2);
 });
+
+it.each([
+  [2, "Restarting stops 2 turns", "2 turns in progress will be stopped"],
+  [1, "Restarting stops 1 turn", "1 turn in progress will be stopped"],
+  [null, "Restarting may stop turns", "Turns in progress may be stopped"],
+])(
+  "shortens the restart warning for %s turns, keeping the whole sentence for its hover",
+  (count, short, whole) => {
+    expect(restartWords(count)).toBe(short);
+    expect(warningWords(count)).toBe(whole);
+  },
+);
