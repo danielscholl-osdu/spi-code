@@ -55,6 +55,7 @@ import { probeCopilotSeat } from "./setup/seat.js";
 import { type SetupGit, SetupService } from "./setup/service.js";
 import { createKnownServiceStore } from "./store/known-services.js";
 import { openStore } from "./store/open.js";
+import { createSnapshotStore } from "./store/snapshots.js";
 import { createRunStore } from "./store/store.js";
 import { SweepService } from "./sweep/service.js";
 import { ThreadRoutes } from "./threads/routes.js";
@@ -170,7 +171,10 @@ export function startHost(options: HostOptions) {
   let sweeps: SweepService | undefined;
   const budget = new GraphqlBudget(ctx.clock);
   // Setup gates Watch: the SweepService writes through watch.sweeper() so commits reach the subscriber.
+  const snapshots = createSnapshotStore(db);
   const setup: SetupService = new SetupService({
+    hasSnapshot: () => snapshots.latestCursor(fleet) !== undefined,
+    stackRepo: ctx.stackRepo,
     exec,
     tools: toolInstaller,
     git: gitInstaller,

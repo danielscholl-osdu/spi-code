@@ -29,9 +29,11 @@ import {
   createContext,
   type DoctorView,
   type Exec,
+  type ExecOutput,
   emptyCache,
   type Facts,
   Sweeper,
+  textResult,
 } from "@spi-code/core";
 import { ToolInstaller } from "@spi-code/tools";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -140,6 +142,7 @@ const git: SetupGit = {
 function setup(overrides: Partial<SetupServiceOptions> & Pick<SetupServiceOptions, "exec">) {
   const sent: Message[] = [];
   const service = new SetupService({
+    hasSnapshot: () => false,
     tools: async () => installer(),
     git: async () => git,
     probeSeat: async () => ({ kind: "seat-ok", models: ["auto"] }),
@@ -582,7 +585,7 @@ it.skipIf(process.platform === "win32")(
 
     await service.routes["setup.install"]?.(request("setup.install", { tool: "gh" }), () => {});
 
-    const gh = states().map((state) => row(state, "gh")?.state);
+    const gh = states().flatMap((state) => row(state, "gh")?.state ?? []);
     expect(gh).toEqual(["missing", "installing", "ready"]);
     expect(row(states().at(-1), "gh")).toMatchObject({
       version: "2.74.0",
@@ -1389,6 +1392,7 @@ function heldReads(overrides: Partial<SetupServiceOptions> = {}, gh = GH_STATUS_
   const sweep = vi.fn(async () => true);
   const createSweep = vi.fn(() => ({ start, sweep, stop: async () => {} }));
   const fixture = setup({
+    hasSnapshot: () => true,
     exec: {
       runText: async (cmd, args) => {
         const data =
@@ -1421,7 +1425,306 @@ function heldReads(overrides: Partial<SetupServiceOptions> = {}, gh = GH_STATUS_
 
 const ticks = () => new Promise((resolve) => setImmediate(resolve));
 
-it("starts the first sweep once, before glab or the Copilot seat answers", async () => {
+// gh api -i writes the status, headers and body to stdout even on HTTP failure.
+// https://docs.github.com/en/rest/authentication/authenticating-to-the-rest-api#personal-access-tokens-and-saml-sso
+const authorize = "https://github.com/orgs/Azure/sso?authorization_request=fixture%2B123";
+const stack = "repos/Azure/osdu-spi-stack";
+const template = "repos/Azure/osdu-spi";
+function response(status: string, headers = "", message = "Forbidden"): ExecOutput {
+  const ok = status === "200 OK";
+  const body = ok
+    ? '{"id":123,"description":null}'
+    : JSON.stringify({ message, status: status.slice(0, 3) });
+  return {
+    stdout: `HTTP/2.0 ${status}\nContent-Type: application/json; charset=utf-8\r\n${headers}\r\n\r\n${body}`,
+    stderr: ok ? "" : `gh: ${message} (HTTP ${status.slice(0, 3)})\n`,
+    exit: ok ? 0 : 1,
+  };
+}
+const readable = response("200 OK", "X-Ratelimit-Remaining: 4123");
+const hidden = response("404 Not Found", "", "Not Found");
+const forbidden = response(
+  "403 Forbidden",
+  "X-Ratelimit-Remaining: 843",
+  "Resource not accessible by integration",
+);
+const sso = (value: string) =>
+  response(
+    "403 Forbidden",
+    `X-Github-Sso: ${value}\r\nX-Ratelimit-Remaining: 843`,
+    "Resource protected by organization SAML enforcement. You must grant your OAuth token access to this organization.",
+  );
+
+function program(hasSnapshot = false, status = ALICE) {
+  const api = vi.fn(async (_repo: string): Promise<ExecOutput> => readable);
+  const login = { status, token: "gho_fixture" };
+  const start = vi.fn(async () => true);
+  const stop = vi.fn(async () => {});
+  const fixture = setup({
+    hasSnapshot: () => hasSnapshot,
+    tools: async () => managedGh,
+    createSweep: () => ({ start, stop, sweep: async () => true }),
+    exec: {
+      runJSON: async () => {
+        throw new Error("unexpected JSON");
+      },
+      runText: async (cmd, args, opts = {}) => {
+        if (cmd !== "gh") return { ok: false, error: "absent", code: null };
+        if (args[0] === "auth") {
+          const data = args[1] === "status" ? login.status : args[1] === "token" ? login.token : "";
+          return { ok: true, data, exitCode: 0 };
+        }
+        if (args[0] !== "api" || args[1] !== "-i" || !args[2] || !opts.timeoutMs)
+          return { ok: false, error: "unexpected read", code: null };
+        return textResult(await api(args[2]), opts);
+      },
+    },
+  });
+  return { ...fixture, api, login, start, stop };
+}
+
+it.each([
+  [GH_SIGNED_OUT, "signed-out"],
+  [GH_STATUS_OK.replace(", 'workflow'", ""), "scope-missing"],
+  [GH_STATUS_OK.replace("gho_", "ghp_"), "classic-token"],
+])("leaves an ineligible gh alone (%s)", async (status, state) => {
+  const { service, api, start } = program(false, status);
+  await service.settled();
+  expect(row(service.current, "gh")?.state).toBe(state);
+  expect(service.current?.watchReady).toBe(false);
+  expect(start).not.toHaveBeenCalled();
+  expect(api).not.toHaveBeenCalled();
+});
+
+it.each([
+  [
+    "401",
+    response("401 Unauthorized", "", "Bad credentials"),
+    { state: "signed-out", action: "signin" },
+  ],
+  [
+    "required",
+    sso(`required; url=${authorize}`),
+    { state: "sso-required", action: "authorize", authorizeUrl: authorize },
+  ],
+  [
+    "partial",
+    sso("partial-results; organizations=21955855,20582480"),
+    {
+      state: "sso-required",
+      action: "authorize",
+      authorizeUrl: "https://github.com/orgs/Azure/sso",
+    },
+  ],
+  [
+    "unsafe",
+    sso("required; url=https://github.com.example.org/orgs/Azure/sso"),
+    {
+      state: "sso-required",
+      action: "authorize",
+      authorizeUrl: "https://github.com/orgs/Azure/sso",
+    },
+  ],
+  ["404", hidden, { state: "no-access", reason: expect.stringContaining("Azure/osdu-spi-stack") }],
+  [
+    "403",
+    forbidden,
+    { state: "no-access", reason: expect.stringContaining("Azure/osdu-spi-stack") },
+  ],
+] as const)(
+  "keeps Watch off for a definite program refusal (%s) until Check all succeeds",
+  async (_, answer, expected) => {
+    const { service, api, sent, start } = program();
+    api.mockResolvedValueOnce(answer);
+    await service.settled();
+    expect(row(service.current, "gh")).toMatchObject(expected);
+    expect(service.current?.watchReady).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+    expect(JSON.stringify(sent)).not.toMatch(/alice|gho_fixture|example.org/);
+    await service.routes["setup.check"]?.(checkRequest, () => {});
+    expect(row(service.current, "gh")?.state).toBe("ready");
+    expect(service.current?.watchReady).toBe(true);
+    expect(start).toHaveBeenCalledOnce();
+  },
+);
+
+it.each<[string, ExecOutput]>([
+  ["timeout", { stdout: "", stderr: "", error: "Command timed out after 10000ms.", exit: null }],
+  ["offline", { stdout: "", stderr: "error connecting to api.github.com\n", exit: 1 }],
+  ["server", response("503 Service Unavailable", "", "Service Unavailable")],
+  ["rate limit", response("429 Too Many Requests", "Retry-After: 60")],
+  ["primary", response("403 Forbidden", "X-Ratelimit-Remaining: 0")],
+  ["retry after", response("403 Forbidden", "Retry-After: 60")],
+  ["secondary", response("403 Forbidden", "", "You have exceeded a secondary rate limit.")],
+  ["raw", { stdout: "gateway: HTTP 404", stderr: "", exit: 1 }],
+])("keeps Watch on after an unchecked read (%s) and retries next refresh", async (_, answer) => {
+  const { service, api, start } = program();
+  api.mockResolvedValueOnce(answer);
+  await service.settled();
+  expect(row(service.current, "gh")?.state).toBe("ready");
+  expect(service.current?.watchReady).toBe(true);
+  expect(start).toHaveBeenCalledOnce();
+  await service.refresh();
+  await service.refresh();
+  expect(api.mock.calls.flat()).toEqual([stack, template, stack, template]);
+});
+
+it("caches two successful reads by account and fingerprint, and invalidates on sign-in", async () => {
+  const { service, login, api, sent, start } = program();
+  await service.settled();
+  await service.refresh();
+  expect(api.mock.calls.flat()).toEqual([stack, template]);
+  expect(service.current?.watchReady).toBe(true);
+  expect(start).toHaveBeenCalledOnce();
+  login.status = BOB;
+  await service.refresh();
+  expect(api).toHaveBeenCalledTimes(4);
+  login.token = "gho_second";
+  await service.refresh();
+  expect(api).toHaveBeenCalledTimes(6);
+  api.mockResolvedValueOnce(readable).mockResolvedValueOnce(hidden);
+  await service.routes["setup.signin"]?.(request("setup.signin", { tool: "gh" }), () => {});
+  expect(api).toHaveBeenCalledTimes(8);
+  expect(row(service.current, "gh")?.reason).toMatch(/Azure\/osdu-spi$/);
+  expect(service.current?.watchReady).toBe(false);
+  expect(JSON.stringify(sent)).not.toMatch(/alice|bob|gho_fixture|gho_second/);
+});
+
+it("reports a missing scope ahead of a cached SSO refusal", async () => {
+  const { service, login, api } = program();
+  api.mockResolvedValueOnce(sso(`required; url=${authorize}`));
+  await service.settled();
+  login.status = ALICE.replace(", 'workflow'", "");
+  expect(row(await service.refresh(), "gh")?.state).toBe("scope-missing");
+  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it("does not cache a refusal without a token fingerprint", async () => {
+  const { service, login, api } = program();
+  login.token = "";
+  api.mockResolvedValueOnce(hidden);
+  await service.settled();
+  expect(service.current?.watchReady).toBe(false);
+  expect((await service.refresh()).watchReady).toBe(true);
+  expect(api).toHaveBeenCalledTimes(4);
+});
+
+it("discards a refusal that arrives after a new gh sign-in", async () => {
+  const { service, api, states, start, progress } = program();
+  const held = heldResponse();
+  api.mockReturnValueOnce(held.promise);
+  await ticks();
+  const signin = service.routes["setup.signin"]?.(
+    request("setup.signin", { tool: "gh" }),
+    () => {},
+  );
+  await ticks();
+  held.resolve(hidden);
+  await signin;
+  await service.settled();
+  expect(progress().at(-1)?.state).toBe("completed");
+  expect(states().map((state) => state.watchReady)).toEqual([true]);
+  expect(api).toHaveBeenCalledTimes(4);
+  expect(start).toHaveBeenCalledOnce();
+});
+
+it.skipIf(process.platform === "win32")(
+  "keeps gh api's 403 headers through HostExec when the other read is offline",
+  async () => {
+    const bin = join(directory, "bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh
+case "$1 $2" in
+  "auth status") printf '%s' "${GH_STATUS_OK}" >&2;;
+  "auth token") echo gho_fixture;;
+  "api -i")
+    if [ "$3" = "${template}" ]; then
+      printf '%s' '${sso(`required; url=${authorize}`).stdout}'
+      echo "gh: Resource protected by organization SAML enforcement. (HTTP 403)" >&2
+    else
+      echo "error connecting to api.github.com" >&2
+    fi
+    exit 1;;
+  *) exit 1;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    const { service } = setup({
+      exec: hostExec(installer(), `${bin}:/usr/bin:/bin`),
+      tools: async () => managedGh,
+    });
+    await service.settled();
+    expect(row(service.current, "gh")).toMatchObject({
+      state: "sso-required",
+      authorizeUrl: authorize,
+    });
+    expect(service.current?.watchReady).toBe(false);
+  },
+);
+
+function heldResponse() {
+  let resolve!: (output: ExecOutput) => void;
+  const promise = new Promise<ExecOutput>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+it.each([true, false])(
+  "waits for program reads only without a fleet snapshot (snapshot %s)",
+  async (snapshot) => {
+    const { service, api, start, stop, login } = program(snapshot);
+    const held = heldResponse();
+    api.mockReturnValueOnce(held.promise);
+    await ticks();
+    const pending = service.current;
+    const starts = start.mock.calls.length;
+    held.resolve(hidden);
+    await service.settled();
+    expect(starts).toBe(snapshot ? 1 : 0);
+    expect(pending?.watchReady).toBe(snapshot ? true : undefined);
+    expect(row(pending, "gh")?.state).toBe(snapshot ? "ready" : undefined);
+    expect(service.current?.watchReady).toBe(false);
+    expect(stop).toHaveBeenCalledTimes(snapshot ? 1 : 0);
+    await service.refresh();
+    expect(api).toHaveBeenCalledTimes(2);
+    expect(row(service.current, "gh")?.state).toBe("no-access");
+
+    const changed = heldResponse();
+    api.mockReturnValueOnce(changed.promise);
+    login.token = "gho_changed";
+    const next = service.refresh();
+    await ticks();
+    const changing = service.current;
+    changed.resolve(readable);
+    await next;
+    expect(row(changing, "gh")?.state).toBe(snapshot ? "ready" : undefined);
+    expect(changing?.watchReady).toBe(snapshot);
+    expect(service.current?.watchReady).toBe(true);
+    expect(api).toHaveBeenCalledTimes(4);
+    expect(start).toHaveBeenCalledTimes(snapshot ? 2 : 1);
+  },
+);
+
+it("waits for glab and the seat on an empty store and starts exactly once", async () => {
+  const { service, start, sweep, answerGlab, answerSeat } = heldReads({ hasSnapshot: () => false });
+  await ticks();
+  const beforeGlab = start.mock.calls.length;
+  answerGlab(false);
+  await ticks();
+  const beforeSeat = start.mock.calls.length;
+  answerSeat();
+  await service.settled();
+  expect([beforeGlab, beforeSeat]).toEqual([0, 0]);
+  expect(service.current?.watchReady).toBe(true);
+  expect(start).toHaveBeenCalledOnce();
+  expect(sweep).not.toHaveBeenCalled();
+});
+
+it("starts the update sweep once, before glab or the Copilot seat answers", async () => {
   const { service, states, answerGlab, answerSeat, start, sweep, createSweep } = heldReads();
   await vi.waitFor(() => expect(start).toHaveBeenCalledOnce());
   expect(states()).toHaveLength(0);

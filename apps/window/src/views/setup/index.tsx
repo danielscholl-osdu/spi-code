@@ -289,6 +289,11 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
   const act = () => {
     if (busy) return;
     return sendRequest(() => {
+      if (tool.action === "authorize" && tool.authorizeUrl) {
+        return window.spi.openExternal(tool.authorizeUrl).then((opened) => {
+          if (!opened) throw new Error("Could not open GitHub");
+        });
+      }
       if (tool.action === "attention") return watchStore.getState().requestSetup("setup.check");
       if (tool.action === "install")
         return watchStore.getState().requestSetup("setup.install", tool.tool);
@@ -323,7 +328,12 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
   let line: { tone: RowTone; text: string; alert?: boolean } = status;
   let action = status.action;
   if (unsent) {
-    line = { tone: "failure", text: SETUP_UNSENT, alert: true };
+    line = {
+      tone: "failure",
+      text:
+        tool.action === "authorize" ? "Could not open github.com in your browser." : SETUP_UNSENT,
+      alert: true,
+    };
     if (action || cancel) action = { label: "Try again", primary: true };
   }
   const end =

@@ -114,6 +114,9 @@ function stateLine(tool: Tool): { text: string; tone: RowTone } {
       return { text: tool.reason ? `Failed · ${tool.reason}` : "Failed", tone: "failure" };
     case "signed-out":
       return { text: SIGNED_OUT[tool.tool], tone: "attention" };
+    case "sso-required":
+    case "no-access":
+      return { text: tool.reason ?? "Cannot read GitHub", tone: "attention" };
     case "scope-missing": {
       if (tool.tool === "glab") return { text: "Needs api or read_api scope", tone: "attention" };
       const missing = tool.missingScopes ?? [];
@@ -137,10 +140,15 @@ function stateAction(tool: Tool): RowStatus["action"] {
   if (tool.action === "signin" && (tool.tool === "git" || tool.tool === "glab")) return null;
   if (tool.action === "install" && tool.tool === "copilot") return null;
   if (tool.state === "failed") return { label: "Try again", primary: true };
+  if (tool.action === "authorize") return { label: "Authorize", primary: true };
   if (tool.action === "attention") return { label: "Check again", primary: false };
   if (tool.action === "install")
     return { label: tool.state === "needs-update" ? "Update" : "Install", primary: true };
-  return { label: tool.state === "scope-missing" ? "Sign in again" : "Sign in", primary: true };
+  return {
+    label:
+      tool.state === "scope-missing" || tool.state === "no-access" ? "Sign in again" : "Sign in",
+    primary: true,
+  };
 }
 
 const sibling = (id: ToolId): "copilot" | "gh" | undefined =>

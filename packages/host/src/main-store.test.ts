@@ -93,6 +93,14 @@ it("opens the host file once for the probe, Watch and every SweepService", async
   if (!watch || !setup) throw new Error("Missing host wiring");
   const db = watch.db();
   expect(watch.db()).toBe(db);
+  expect(setup.hasSnapshot()).toBe(false);
+  const save = db.prepare(
+    "INSERT INTO facts_snapshots (fleet, at, facts, envelope, fence) VALUES (?, 1, '{}', '{}', 1)",
+  );
+  save.run("other");
+  expect(setup.hasSnapshot()).toBe(false);
+  save.run("test");
+  expect(setup.hasSnapshot()).toBe(true);
   setup.createSweep();
   setup.createSweep();
   expect(wiring.sweep.map((options) => options.db)).toEqual([db, db]);

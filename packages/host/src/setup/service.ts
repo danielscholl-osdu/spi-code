@@ -24,6 +24,7 @@ import {
   type DoctorView,
   type Exec,
   GH_NOT_STARTED,
+  STACK_REPO,
   systemClock,
 } from "@spi-code/core";
 import type { Readiness } from "@spi-code/tools";
@@ -31,6 +32,7 @@ import type { z } from "zod";
 import { liveText } from "../exec/live-redactor.js";
 import type { HostRoutes, HostSend } from "../process/port.js";
 import { emptySweepStatus } from "../sweep/status.js";
+import { type ProgramAccess, programAccess } from "./program.js";
 import type { SeatResult } from "./seat.js";
 import { signinGh, signinGlab } from "./signin.js";
 import { GH_HOST, ghAccountStatus, glabStatus } from "./status.js";
@@ -68,6 +70,8 @@ export interface SetupSweep {
 
 export interface SetupServiceOptions {
   readonly exec: Exec;
+  readonly hasSnapshot: () => boolean;
+  readonly stackRepo?: string;
   readonly tools: () => Promise<SetupTools>;
   readonly git: () => Promise<SetupGit>;
   /** Reads the login-shell PATH again when the last read failed. */
@@ -160,7 +164,7 @@ function errorText(error: unknown): string {
 
 /**
  * Setup end to end: tool rows for the window, install and sign-in routes, and the Watch gate.
- * The fleet's SweepService runs only while git is ready and gh is signed in with its scopes.
+ * Watch needs git and gh. Only a fleet with a snapshot may start before setup finishes.
  */
 export class SetupService {
   private sender: HostSend | undefined;
@@ -170,6 +174,7 @@ export class SetupService {
   private checking: Promise<SetupState> | undefined;
   private seat: { key: string; row: ToolRow } | undefined;
   private glab: ToolRow | undefined;
+  private program: { key: string; access: ProgramAccess } | undefined;
   /**
    * gh's last proven answer: the account it was for, and whether it let Watch run. A check that
    * could not be made leaves it as it was, unless that check names another account.
@@ -316,17 +321,7 @@ export class SetupService {
           this.seat = undefined;
           return undefined;
         }
-        const { checkedAt: _checkedAt, ...previous } = this.state ?? {};
-        const changed = JSON.stringify(computed) !== JSON.stringify(previous);
-        const checkedAt = force
-          ? (this.options.clock ?? systemClock).now().toISOString()
-          : this.state?.checkedAt;
-        const next = {
-          ...computed,
-          ...(checkedAt === undefined ? {} : { checkedAt }),
-        };
-        this.state = next;
-        if (changed || force) this.post(next);
+        const next = this.publish(computed, force);
         // The first read already started its sweep; one that failed waits for the next read.
         if (!(early?.gated && next.watchReady)) await this.gate(next.watchReady);
         return next;
@@ -336,6 +331,21 @@ export class SetupService {
     })();
     this.refreshing = run;
     return run.then((state) => state ?? this.refresh(force));
+  }
+
+  private publish(computed: SetupState, force = false): SetupState {
+    const { checkedAt: _checkedAt, ...previous } = this.state ?? {};
+    const changed = JSON.stringify(computed) !== JSON.stringify(previous);
+    const checkedAt = force
+      ? (this.options.clock ?? systemClock).now().toISOString()
+      : this.state?.checkedAt;
+    const next = {
+      ...computed,
+      ...(checkedAt === undefined ? {} : { checkedAt }),
+    };
+    this.state = next;
+    if (changed || force) this.post(next);
+    return next;
   }
 
   private check(): Promise<SetupState> {
@@ -494,6 +504,7 @@ export class SetupService {
         this.seat = undefined;
         if (outcome.state === "completed") {
           this.ghSignins++;
+          this.program = undefined;
           this.ghProof = undefined;
         }
       }
@@ -524,24 +535,72 @@ export class SetupService {
     glabRead.catch(() => {});
     const [git, gh] = await blockers;
     const current = signins === this.ghSignins;
-    if (!signinUnchecked(gh)) {
-      if (current) this.ghProof = { account, watch: !blocksWatch(gh) };
-    } else if (account !== undefined && account !== this.ghProof?.account) {
+    if (signinUnchecked(gh) && account !== undefined && account !== this.ghProof?.account) {
       this.ghProof = undefined;
+      this.program = undefined;
       this.seat = undefined;
     }
-    if (early && current && !this.blocks(git) && !this.blocks(gh)) {
+    if (
+      early &&
+      current &&
+      !this.stopped &&
+      !this.blocks(git) &&
+      !this.blocks(gh) &&
+      this.options.hasSnapshot()
+    ) {
       early.gated = true;
       await this.gate(true).catch(this.options.onError);
     }
+    const credential = GH_USABLE.has(gh.state) ? await this.credential() : undefined;
+    const key =
+      !blocksWatch(gh) &&
+      account &&
+      credential &&
+      credential !== "none" &&
+      !credential.startsWith(GH_NOT_STARTED)
+        ? `${account}:${credential}`
+        : undefined;
+    const cached = key && this.program?.key === key ? this.program.access : undefined;
+    let access = force ? undefined : cached;
+    const proof =
+      !blocksWatch(gh) && !access
+        ? programAccess(this.options.exec, this.options.stackRepo ?? STACK_REPO).then((answer) => {
+            access = answer;
+          })
+        : undefined;
     const glab = await glabRead;
     if (glab.state !== "ready") {
       glab.reason = glab.reason ? `${glab.reason} ${GITLAB_AREAS_REASON}` : GITLAB_AREAS_REASON;
     }
     this.glab = glab;
     this.correctUnread();
-    const copilot = await this.copilotRow(gh, force);
-    const tools = [copilot, git, gh, glab];
+    const copilot = await this.copilotRow(gh, force, credential);
+    if (proof && !access && !cached && !this.stopped && signins === this.ghSignins) {
+      // With a saved fleet, the window and Watch need not wait for a new credential's proof.
+      if (early?.gated || this.options.hasSnapshot()) {
+        const interim = this.setupState([copilot, git, gh, glab]);
+        this.publish(interim);
+        if (!early?.gated && interim.watchReady && !this.sweep) await this.gate(true);
+      } else if (this.state && !this.state.watchReady) {
+        // An absent row reads Checking. Never open Settings just for a pending first read.
+        this.publish({
+          tools: [copilot, git, glab],
+          watchReady: false,
+          disabledReason: "Checking gh.",
+        });
+      }
+    }
+    await proof;
+    const checked = access && "action" in access ? { ...gh, ...access } : gh;
+    if (signins === this.ghSignins && !signinUnchecked(gh)) {
+      this.ghProof = { account, watch: !blocksWatch(checked) };
+      this.program = key && access && access.state !== "unchecked" ? { key, access } : undefined;
+    }
+    const seat = access?.state === "signed-out" ? this.signedOutSeat() : copilot;
+    return this.setupState([seat, git, checked, glab]);
+  }
+
+  private setupState(tools: ToolRow[]): SetupState {
     const blocking = tools.find((row) => this.blocks(row));
     const disabledReason = blocking
       ? `${WATCH_OFF} ${blocking.reason ?? `${blocking.tool} is not ready.`}`
@@ -630,16 +689,21 @@ export class SetupService {
     return row;
   }
 
+  private signedOutSeat(): ToolRow {
+    this.seat = undefined;
+    return { tool: "copilot", state: "signed-out", action: "signin", reason: COPILOT_NEEDS_GH };
+  }
+
   /** Probes a usable gh credential on change or an explicit check; otherwise uses the cached seat. */
-  private async copilotRow(gh: ToolRow, force: boolean): Promise<ToolRow> {
+  private async copilotRow(
+    gh: ToolRow,
+    force: boolean,
+    credential: string | undefined,
+  ): Promise<ToolRow> {
     const known = (reason: string): ToolRow =>
       this.seat?.row ?? { tool: "copilot", state: "failed", action: "attention", reason };
     if (signinUnchecked(gh)) return known(COPILOT_GH_UNCHECKED);
-    if (!GH_USABLE.has(gh.state)) {
-      this.seat = undefined;
-      return { tool: "copilot", state: "signed-out", action: "signin", reason: COPILOT_NEEDS_GH };
-    }
-    const credential = await this.credential();
+    if (credential === undefined) return this.signedOutSeat();
     if (credential.startsWith(GH_NOT_STARTED)) return known(credential);
     const key = `${gh.state}:${credential}`;
     if (!force && this.seat?.key === key) return this.seat.row;
