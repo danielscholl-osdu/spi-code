@@ -60,7 +60,7 @@ Each tool is one 52 px row: its icon, its name, its version in mono, and under t
 
 Copilot is never installed from Settings. It signs in through gh, so while gh is missing, installing, failed or holds a classic token, Copilot reads grey "Waits on gh" with no action. While gh is only signed out, Copilot keeps its own Signed out line and Sign in, which runs the gh sign-in.
 
-glab signs in with a token, inline at the right of its row: the line "Signed out · Upstream GitLab and radar not read", a 160 px password field labelled "GitLab token" with the placeholder "Paste a token", and Sign in, which is disabled while the field is empty. Under them, at 12 px: "Needs api or read_api · Create token ↗", which opens community.opengroup.org's token page. A refused token clears the field: a red border, aria-invalid, the placeholder "Paste a new token", and the red line "GitLab didn't accept that token" in place of the hint. The row and the chip stay amber.
+glab signs in with a token, inline at the right of its row: the line "Signed out · Sign in to check where you can push", a 160 px password field labelled "GitLab token" with the placeholder "Paste a token", and Sign in, which is disabled while the field is empty. Under them, at 12 px: "Needs api or read_api · Create token ↗", which opens community.opengroup.org's token page. A refused token clears the field: a red border, aria-invalid, the placeholder "Paste a new token", and the red line "GitLab didn't accept that token" in place of the hint. The row and the chip stay amber.
 
 ### Appearance
 

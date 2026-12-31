@@ -30,6 +30,28 @@ const sensitive = "gh auth login stderr: token ghp_NOT_A_REAL_TOKEN_1234567890 c
 
 afterEach(() => vi.useRealTimers());
 
+it.each(["upstream", "radar"] as const)(
+  "names glab without exposing a refused %s read",
+  (source) => {
+    const feed = new SweepProgressFeed({ timers, now: () => epoch, onError: vi.fn() });
+    feed.begin(true, null);
+    feed.report({
+      kind: "source",
+      source,
+      state: "failed",
+      code: "signin",
+      reason: sensitive,
+      endedAt: new Date(epoch).toISOString(),
+    });
+    expect(feed.latest?.sources.find((entry) => entry.source === source)).toMatchObject({
+      state: "failed",
+      code: "signin",
+      reason: expect.stringContaining("glab"),
+    });
+    expect(JSON.stringify(feed.latest)).not.toContain(sensitive);
+  },
+);
+
 it("folds every real core fake-sweep boundary through the strict contract", async () => {
   vi.useFakeTimers();
   vi.setSystemTime(epoch);

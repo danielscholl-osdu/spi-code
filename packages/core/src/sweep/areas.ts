@@ -195,7 +195,6 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
   let throttleMet = false;
   let readRunHistory = false;
   let securitySources: Facts["securitySources"];
-  let glabNeedsReadiness = false;
   let view: FleetView | undefined;
   // An area put off stays in budget.deferred until a sweep asks for it, not until it is next due.
   const asked = new Set<string>();
@@ -277,15 +276,17 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
         notify = input.progress;
         const before = account.snapshot();
         try {
-          const result = await read(input, new Gh(input.exec, undefined, account), new Glab(input.exec));
+          const glab = new Glab(input.exec);
+          const result = await read(input, new Gh(input.exec, undefined, account), glab);
+          const refused = glab.refusal;
           if (name !== "auth" && result.reads.length && result.reads.every((r) => r.failure)) {
             const failure = failureOf(result.reads);
-            if (name === "upstream" && glabNeedsReadiness)
-              throw new ForgeError(failure ?? "GitLab upstream reads failed", null, "signin");
+            if (refused) throw refused;
             const throttled = throttledReason();
             if (failure && throttled && saysThrottled(failure)) throw new ForgeError(failure, null, "throttle", throttled.resumeAt);
             throw new Error(failure);
           }
+          if (refused) return { ...result, code: "signin" as const, reason: refused.message };
           return result;
         } finally {
           readingSource = undefined;
@@ -303,13 +304,13 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
     areas.push(entry as SweepArea<CollectorCache>);
   }
   area("auth", true, 0, 0, async ({ clock }, gh, glab) => {
-    let signinTool: "gh" | "glab" | undefined;
+    let signedOut = false;
     const data = {
-      gh: await gh.status(() => { signinTool = "gh"; }),
-      glab: await glab.status(() => { signinTool ??= "glab"; glabNeedsReadiness = true; }),
+      gh: await gh.status(() => { signedOut = true; }),
+      glab: await glab.status(),
     };
-    return { data, code: signinTool ? "signin" : "other",
-      ...(signinTool ? { reason: data[signinTool].detail } : {}),
+    return { data, code: signedOut ? "signin" : "other",
+      ...(!data.gh.ok ? { reason: data.gh.detail } : {}),
       reads: Object.entries(data).map(([source, result]) => ({
       source, object: "auth", observedAt: clock.now().toISOString(), completeness: { kind: "complete" as const },
       ...(!result.ok ? { failure: result.detail } : {}),
@@ -497,8 +498,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       reads.upstream, facts.radar.data, reads.radar);
     const lists = result.reads.filter((r) => isMergeRequestListObject(r.object));
     if (lists.length && lists.every((r) => r.failure))
-      throw new ForgeError(failureOf(lists) ?? "GitLab merge request lists failed", null,
-        glabNeedsReadiness ? "signin" : undefined);
+      throw glab.refusal ?? new ForgeError(failureOf(lists) ?? "GitLab merge request lists failed", null);
     const { reads: records, ...data } = result;
     return { data, reads: records };
   });
@@ -524,7 +524,6 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       throttleMet = false;
       readRunHistory = false;
       securitySources = undefined;
-      glabNeedsReadiness = false;
       asked.clear();
       cache.budget.deferred = cache.budget.deferred.filter(({ area }) =>
         area === "releases" || areas.some(({ name }) => name === area));

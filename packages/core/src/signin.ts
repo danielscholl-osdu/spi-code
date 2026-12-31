@@ -197,6 +197,12 @@ function gitlabRefused(status: number, body: string): boolean {
   }
 }
 
+/** A project can be missing. Only an access refusal from GitLab itself calls for sign-in. */
+export function gitlabReadRefused(stderr: string, body: string): boolean {
+  const status = statusIn(stderr);
+  return (status === 401 || status === 403) && /^glab: /m.test(stderr) && gitlabRefused(status, body);
+}
+
 /** The scopes GitLab says the token holds. Only GitLab's own refusal counts as signed out. */
 export async function checkGlabScopes(exec: Exec, options?: SigninOptions): Promise<SigninCheck> {
   const said = await ask(exec, "glab", ["api", "personal_access_tokens/self", "--hostname", HOSTS.glab], options);

@@ -43,7 +43,6 @@ import { openRunStore } from "../store/store.js";
 import { SweepService } from "../sweep/service.js";
 import { emptySweepStatus, SWEEP_SCHEDULE } from "../sweep/status.js";
 import {
-  GITLAB_AREAS_REASON,
   GLAB_UNREAD_REASON,
   type SetupGit,
   SetupService,
@@ -702,7 +701,7 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
-it("reports the GitLab areas disabled while glab is missing, without blocking Watch", async () => {
+it("reports missing glab without blocking Watch", async () => {
   const exec = fakeExec((cmd) => (cmd === "gh" ? GH_STATUS_OK : undefined));
   const tools = {
     readiness: async (tool: string) =>
@@ -717,13 +716,11 @@ it("reports the GitLab areas disabled while glab is missing, without blocking Wa
   expect(row(states().at(-1), "glab")).toMatchObject({
     state: "missing",
     action: "install",
-    reason: expect.stringContaining(GITLAB_AREAS_REASON),
   });
-  expect(GITLAB_AREAS_REASON).toContain("upstream, radar");
   expect(states().at(-1)?.watchReady).toBe(true);
   expect(service.doctor()).toEqual({
     state: "partial",
-    problems: [expect.stringContaining(GITLAB_AREAS_REASON)],
+    problems: [row(states().at(-1), "glab")?.reason],
   });
 
   await service.routes["setup.signin"]?.(request("setup.signin", { tool: "glab" }), () => {});
@@ -2175,7 +2172,7 @@ it.each([true, false])(
       expect(instance?.latest()?.briefing.doctor).toEqual(
         signedIn
           ? { state: "clear", problems: [] }
-          : { state: "partial", problems: [expect.stringContaining(GITLAB_AREAS_REASON)] },
+          : { state: "partial", problems: [expect.stringContaining("glab")] },
       );
       expect(service.current).toBeUndefined();
       answerSeat();

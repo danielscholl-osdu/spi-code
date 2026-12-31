@@ -186,7 +186,7 @@ const cases: [
     "signed-out",
     "signin",
     {},
-    "Signed out · Upstream GitLab and radar not read",
+    "Signed out · Sign in to check where you can push",
     null,
     null,
   ],
@@ -880,7 +880,7 @@ it("never echoes, logs, stores or persists the glab token, and clears it on succ
 
 it("keeps the token in its field, and nowhere else, when GitLab gave no answer", async () => {
   const reason = "glab sign-in could not be checked: community.opengroup.org timed out.";
-  const full = `${reason} The GitLab areas (upstream, radar) are disabled until glab is ready.`;
+  const full = `${reason} Using glab 1.139.0 installed by SPI Code.`;
   await receive("setup.state", state({ state: "signed-out", action: "signin" }));
   await render();
   const line = () => glab().row.querySelector(".readiness-line")?.textContent;

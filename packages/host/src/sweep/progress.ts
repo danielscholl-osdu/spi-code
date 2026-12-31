@@ -132,7 +132,10 @@ export function foldSweepProgress(current: SweepProgress, event: CoreProgress): 
               ? "budget"
               : "other"),
     );
-    const reason = safeSweepReason(code);
+    const reason =
+      code === "signin" && (event.source === "upstream" || event.source === "radar")
+        ? "GitLab refused a read. Check your glab sign-in in Settings."
+        : safeSweepReason(code);
     const reused = event.reused === undefined ? {} : { reused: event.reused };
     switch (event.state) {
       case "read":

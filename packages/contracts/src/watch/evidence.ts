@@ -59,6 +59,9 @@ export const THROTTLE_TEXT =
 /** Whether a read's failure is a throttle's own, in core's words or GitHub's. */
 export const saysThrottled = (failure: string): boolean =>
   failure.includes("GitHub throttled") || THROTTLE_TEXT.test(failure);
+/** Keep the glab account check as evidence. Only gh decides the Sign-in source's state. */
+export const countsForSweepSource = ({ source, object }: z.infer<typeof ReadRecordSchema>) =>
+  source !== "glab" || object !== "auth";
 /** A read that truly failed: one the budget or a throttle stopped, with an earlier read kept, was put off. */
 export const readFailed = (record: z.infer<typeof ReadRecordSchema>): boolean =>
   record.failure !== undefined &&

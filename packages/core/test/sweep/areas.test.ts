@@ -39,6 +39,7 @@ import { cacheSchema, emptyCache, pruneCache } from "../../src/sweep/cache.js";
 import { due } from "../../src/sweep/cadence.js";
 import type { SweepProgress, SweepReads, SweepState } from "../../src/sweep/sweeper.js";
 import { APP_VOICE } from "../../src/voice.js";
+import storage1090 from "../fixtures/radar-storage-1090.json";
 import {
   capturedLiveFacts,
   collectedLiveModel,
@@ -488,19 +489,32 @@ test.each(["read", "deferred", "throttled"] as const)(
   },
 );
 
-test.each(["gh", "glab"] as const)(
-  "the factory carries signin when %s is signed out",
+test.each(["gh", "glab", "neither"] as const)(
+  "when %s is signed out and GitLab answers, only gh can fail Sign-in",
   async (tool) => {
     const h = harness();
-    h.setRoute((cmd, args) => (cmd === tool && args[0] === "auth" ? SIGNED_OUT[tool] : undefined));
+    h.setRoute((cmd, args) =>
+      tool !== "neither" && cmd === tool && args[0] === "auth" ? SIGNED_OUT[tool] : undefined,
+    );
     const events: SweepProgress[] = [];
     const sweeper = createSweeper({ ...h.options, progress: (event) => events.push(event) });
     await sweeper.sweep();
-    expect(
-      events.find(
-        (event) => event.kind === "source" && event.source === "auth" && event.state === "failed",
-      ),
-    ).toMatchObject({ code: "signin", reason: sweeper.facts.auth.data?.[tool].detail });
+    if (tool !== "neither") {
+      const status = sweeper.facts.auth.data?.[tool];
+      expect(status?.ok).toBe(false);
+      expect(sweeper.reads.auth).toContainEqual(
+        expect.objectContaining({ source: tool, failure: status?.detail }),
+      );
+    }
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        kind: "source",
+        source: "auth",
+        ...(tool === "gh"
+          ? { state: "failed", code: "signin", reason: sweeper.facts.auth.data?.gh.detail }
+          : { state: "read" }),
+      }),
+    );
     for (const source of ["upstream", "radar"]) {
       expect(events).toContainEqual(
         expect.objectContaining({ kind: "source", source, state: "read" }),
@@ -509,50 +523,108 @@ test.each(["gh", "glab"] as const)(
   },
 );
 
+// glab api writes the response body to stdout and its HTTP status to stderr.
+const unauthorized = {
+  stdout: '{"message":"401 Unauthorized"}',
+  stderr: "glab: 401 Unauthorized (HTTP 401)\n",
+  exit: 1,
+};
 test.each([
-  {
-    state: "missing",
-    failure: { stdout: "", stderr: "", exit: null, error: "spawn glab ENOENT" },
-  },
-  {
-    state: "signed out",
-    failure: SIGNED_OUT.glab,
-  },
-])("GitLab source failures carry signin when glab is $state, then recover", async ({ failure }) => {
+  ["upstream", "rootRef", unauthorized],
+  [
+    "upstream",
+    "/repository/branches/",
+    {
+      stdout: '{"error":"invalid_token","error_description":"Token was revoked."}',
+      stderr: "glab: HTTP 401\n",
+      exit: 1,
+    },
+  ],
+  [
+    "radar",
+    "merge_requests?state=opened",
+    {
+      stdout: '{"message":"403 Forbidden"}',
+      stderr: "glab: 403 Forbidden (HTTP 403)\n",
+      exit: 1,
+    },
+  ],
+  ["radar", "mergeRequests", unauthorized],
+] as const)("only %s needs glab when GitLab refuses %s", async (source, match, refusal) => {
   const h = harness();
-  h.setRoute((cmd) => (cmd === "glab" ? failure : undefined));
+  h.setRoute((cmd, args) => {
+    if (cmd !== "glab") return;
+    if (args[0] === "auth") return SIGNED_OUT.glab;
+    if (args.some((arg) => arg.includes(match))) return refusal;
+  });
   const events: SweepProgress[] = [];
   const sweeper = createSweeper({ ...h.options, progress: (event) => events.push(event) });
   await sweeper.sweep();
-  expect(sweeper.facts.auth.data?.gh.ok).toBe(true);
-  expect(sweeper.facts.auth.data?.glab.ok).toBe(false);
-  for (const source of ["auth", "upstream", "radar"]) {
-    expect(events).toContainEqual(
-      expect.objectContaining({
-        kind: "source",
-        source,
-        state: "failed",
-        code: "signin",
-      }),
-    );
-  }
-  expect(sweeper.facts.github.error).toBeUndefined();
+  expect(events).toContainEqual(expect.objectContaining({ source: "auth", state: "read" }));
+  expect(events.filter((event) => "code" in event && event.code === "signin")).toEqual([
+    expect.objectContaining({ source, state: "failed", reason: expect.stringContaining("glab") }),
+  ]);
   h.setRoute(undefined);
   events.length = 0;
   await sweeper.sweep({ force: true });
-  for (const source of ["auth", "upstream", "radar"]) {
-    expect(events).toContainEqual(
-      expect.objectContaining({ kind: "source", source, state: "read" }),
-    );
-    expect(events).not.toContainEqual(expect.objectContaining({ source, code: "signin" }));
+  for (const area of ["auth", "upstream", "radar"]) {
+    expect(events).toContainEqual(expect.objectContaining({ source: area, state: "read" }));
   }
-  h.setRoute((cmd, args) =>
-    cmd === "glab" && args[0] !== "auth"
-      ? { stdout: "", stderr: "GitLab unavailable", exit: 1 }
-      : undefined,
+});
+
+test("a refused full diff names glab even after both sign-ins passed and the MR list was read", async () => {
+  const h = harness();
+  const json = (value: unknown) => ({ stdout: JSON.stringify(value), stderr: "", exit: 0 });
+  h.setRoute((cmd, args) => {
+    if (cmd !== "glab") return;
+    const path = args.at(-1) ?? "";
+    if (path.includes("merge_requests?state=opened"))
+      return json([
+        {
+          iid: storage1090.iid,
+          title: "Change",
+          sha: storage1090.sha,
+          created_at: START,
+          updated_at: START,
+          web_url: "https://community.opengroup.org/osdu/partition/-/merge_requests/1090",
+        },
+      ]);
+    if (path.includes("/1090/diffs?")) return json(storage1090.diffs[Number(path.at(-1)) - 1]);
+    if (path.includes("/1090/changes?")) return unauthorized;
+  });
+  const events: SweepProgress[] = [];
+  const sweeper = createSweeper({ ...h.options, progress: (event) => events.push(event) });
+  await sweeper.sweep();
+  expect(events).toContainEqual(expect.objectContaining({ source: "auth", state: "read" }));
+  expect(events).toContainEqual(
+    expect.objectContaining({ source: "radar", state: "failed", code: "signin" }),
   );
-  events.length = 0;
-  await sweeper.sweep({ force: true });
+  expect(sweeper.reads.radar).toContainEqual(
+    expect.objectContaining({
+      object: "merge_requests/1090/changes?access_raw_diffs=true",
+      failure: expect.stringContaining("glab"),
+    }),
+  );
+});
+
+test.each([
+  { stdout: "", stderr: "", exit: null, error: "spawn glab ENOENT" },
+  { stdout: "<html>proxy</html>", stderr: "glab: HTTP 403", exit: 1 },
+  {
+    stdout: '{"message":"401 Unauthorized"}',
+    stderr: "glab: Request ID: 401-a (HTTP 502)",
+    exit: 1,
+  },
+  { stdout: '{"message":"404 Not Found"}', stderr: "glab: 404 Not Found (HTTP 404)", exit: 1 },
+  { stdout: '{"data":{"p0":null}}', stderr: "", exit: 0 },
+])("signed-out glab does not explain an unproven GitLab failure ($stderr)", async (failure) => {
+  const h = harness();
+  h.setRoute((cmd, args) =>
+    cmd !== "glab" ? undefined : args[0] === "auth" ? SIGNED_OUT.glab : failure,
+  );
+  const events: SweepProgress[] = [];
+  await createSweeper({ ...h.options, progress: (event) => events.push(event) }).sweep();
+  expect(events).toContainEqual(expect.objectContaining({ source: "auth", state: "read" }));
   for (const source of ["upstream", "radar"]) {
     expect(events).toContainEqual(
       expect.objectContaining({ kind: "source", source, state: "failed", code: "other" }),
@@ -633,7 +705,7 @@ test("an unclassified auth transport failure reports other instead of guessing s
 });
 
 test.each(["gh", "glab"] as const)(
-  "the auth reason names %s when its sign-in fails and the other tool has a transport error",
+  "when %s is signed out and the other check fails, the auth reason comes from gh",
   async (tool) => {
     const h = harness();
     h.setRoute((cmd, args) => {
@@ -649,7 +721,10 @@ test.each(["gh", "glab"] as const)(
       calls.find(
         (event) => event.kind === "source" && event.source === "auth" && event.state === "failed",
       ),
-    ).toMatchObject({ code: "signin", reason: sweeper.facts.auth.data?.[tool].detail });
+    ).toMatchObject({
+      code: tool === "gh" ? "signin" : "other",
+      reason: sweeper.facts.auth.data?.gh.detail,
+    });
     expect(sweeper.reads.auth?.find((record) => record.source !== tool)?.failure).toContain(
       "could not be checked",
     );

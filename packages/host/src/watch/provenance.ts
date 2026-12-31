@@ -1,7 +1,13 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { AreaEnvelope, Envelope, ReleasesToday, ValueSource } from "@spi-code/contracts";
+import {
+  type AreaEnvelope,
+  countsForSweepSource,
+  type Envelope,
+  type ReleasesToday,
+  type ValueSource,
+} from "@spi-code/contracts";
 import {
   AREAS,
   type AreaName,
@@ -328,7 +334,7 @@ export function readEnvelope(
   intervalOf: number | ((record: ReadRecord) => number),
   now: Date,
 ): Envelope {
-  const records = all.filter((record) => !deferredRead(record));
+  const records = all.filter((record) => countsForSweepSource(record) && !deferredRead(record));
   const groups = new Map<number, ReadRecord[]>();
   for (const record of records) {
     const interval = typeof intervalOf === "number" ? intervalOf : intervalOf(record);

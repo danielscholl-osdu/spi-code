@@ -438,6 +438,26 @@ describe("Watch projection", () => {
     );
   });
 
+  it("keeps the glab auth failure in evidence while gh decides the saved Sign-in state", () => {
+    const { envelopeReads: _, ...input } = fixtureInput();
+    const observedAt = input.context.clock.now().toISOString();
+    const gh = {
+      source: "gh",
+      object: "auth",
+      observedAt,
+      completeness: { kind: "complete" as const },
+    };
+    const glab = { ...gh, source: "glab", failure: "signed out" };
+    input.reads.auth = [gh, glab];
+    const snapshot = projectWatch(input);
+    expect(snapshot.reads).toContainEqual({ ...glab, area: "auth" });
+    expect(snapshot.areas.find(({ area }) => area === "auth")?.envelope.state).toBe("fresh");
+    input.reads.auth = [{ ...gh, failure: "signed out" }, glab];
+    expect(projectWatch(input).areas.find(({ area }) => area === "auth")?.envelope.state).toBe(
+      "failed",
+    );
+  });
+
   it("names the scanner whose alert list was held or cut, in the reads and the area", () => {
     const input = fixtureInput();
     const repo = input.context.fleet.forks[0]?.repo ?? "";

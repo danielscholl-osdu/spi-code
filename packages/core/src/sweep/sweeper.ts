@@ -1,7 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { readFailed, saysThrottled } from "@spi-code/contracts";
+import { countsForSweepSource, readFailed, saysThrottled } from "@spi-code/contracts";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { servicesSchema } from "../collect/fleet.js";
@@ -82,14 +82,15 @@ function failedServices(failed: readonly ReadRecord[], fleet: Fleet | undefined)
  * failed reads a throttle all put off is throttled.
  */
 export function sweepReadProgress(
-  source: SweepSource, records: readonly ReadRecord[], endedAt: string,
+  source: SweepSource, reads: readonly ReadRecord[], endedAt: string,
   failureCode?: SweepReasonCode, failureReason?: string, fleet?: Fleet,
-  judged: readonly ReadRecord[] = records,
+  judged?: readonly ReadRecord[],
 ): Exclude<SweepSourceProgress, { state: "reading" }> {
+  const records = source === "auth" ? reads.filter(countsForSweepSource) : reads;
   const { completeness } = envelopeOf(records, { intervalMs: 0, now: Date.parse(endedAt) });
   const failedRecords = records.filter((record) => record.failure !== undefined);
   const failure = failureOf(failedRecords);
-  const putOff = readsPutOff(judged);
+  const putOff = readsPutOff(judged ?? records);
   const partial = !putOff && failure !== undefined && failedRecords.length < records.length && failureCode === undefined;
   const state = putOff ? "throttled" : failure !== undefined && !partial ? "failed"
     : completeness.kind === "cut" || partial ? "cut" : "read";

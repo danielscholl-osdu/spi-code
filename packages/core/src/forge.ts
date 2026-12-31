@@ -8,7 +8,7 @@ import { GITLAB_HOST } from "./config.js";
 import type { ReadRecord } from "./evidence/index.js";
 import type { Exec } from "./exec/index.js";
 import {
-  checkGhSignin, checkGlabScopes, checkGlabSignin, type GhSigninCheck, type SigninCheck, type SigninOptions,
+  checkGhSignin, checkGlabScopes, checkGlabSignin, gitlabReadRefused, type GhSigninCheck, type SigninCheck, type SigninOptions,
 } from "./signin.js";
 import { parseJson } from "./util.js";
 
@@ -485,21 +485,41 @@ export class Gh {
 export class Glab {
   constructor(private readonly exec: Exec, private readonly counter: CallCounter = { calls: 0 }) {}
 
-  async rest<T>(path: string): Promise<T> {
+  /** Each area has its own client. A refusal survives collectors turning errors into read records. */
+  refusal?: ForgeError;
+
+  private async api<T>(name: string, args: string[], timeoutMs: number): Promise<T> {
     this.counter.calls++;
-    const res = await this.exec.runJSON<T>("glab", ["api", "--hostname", GITLAB_HOST, path], { timeoutMs: 45_000 });
-    if (!res.ok) throw new ForgeError(`glab api ${path}: ${res.error}`, res.code);
+    // glab prints the response body on stdout, which runJSON drops on a nonzero exit.
+    const output = { stdout: "", stderr: "" };
+    let oversized = false;
+    const res = await this.exec.runJSON<T>("glab", ["api", ...args], {
+      timeoutMs,
+      onOutput: (stream, text) => {
+        if (output[stream].length + text.length > 4096) oversized = true;
+        if (!oversized) output[stream] += text;
+      },
+    });
+    if (!res.ok) {
+      if (res.code && !oversized && gitlabReadRefused(output.stderr, output.stdout)) {
+        this.refusal = new ForgeError("GitLab refused a read by glab.", res.code, "signin");
+        throw this.refusal;
+      }
+      throw new ForgeError(`glab api ${name}: ${res.error}`, res.code);
+    }
     return res.data;
   }
 
+  async rest<T>(path: string): Promise<T> {
+    return this.api<T>(path, ["--hostname", GITLAB_HOST, path], 45_000);
+  }
+
   async graphql<T>(query: string): Promise<T> {
-    this.counter.calls++;
-    const res = await this.exec.runJSON<{ data?: T; errors?: { message: string }[] }>(
-      "glab", ["api", "graphql", "--hostname", GITLAB_HOST, "-f", `query=${query}`], { timeoutMs: 60_000 },
+    const reply = await this.api<{ data?: T; errors?: { message: string }[] }>(
+      "graphql", ["graphql", "--hostname", GITLAB_HOST, "-f", `query=${query}`], 60_000,
     );
-    if (!res.ok) throw new ForgeError(`glab api graphql: ${res.error}`, res.code);
-    if (!res.data.data) throw new ForgeError(`glab api graphql: ${res.data.errors?.[0]?.message ?? "no data"}`, null);
-    return res.data.data;
+    if (!reply.data) throw new ForgeError(`glab api graphql: ${reply.errors?.[0]?.message ?? "no data"}`, null);
+    return reply.data;
   }
 
   async restAll<T>(path: string): Promise<T[]> {

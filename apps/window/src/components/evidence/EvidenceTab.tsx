@@ -8,7 +8,7 @@ import type {
   SweepSourceProgress,
   SweepStatus,
 } from "@spi-code/contracts";
-import { readFailed } from "@spi-code/contracts";
+import { countsForSweepSource, readFailed } from "@spi-code/contracts";
 import { watchStore } from "../../store/watch.js";
 import { clockTime } from "../../time.js";
 import { FirstSweepBody } from "../sweep/FirstSweepBody.js";
@@ -362,7 +362,7 @@ export function SweepEvidence({
   const carried = new Set(carrying.map(({ source }) => source));
   // A repository's read names no area, so it belongs to the row whose failure names its service.
   // A read that was put off did not fail; its source's row says it was put off.
-  const failures = snapshot.reads.filter(readFailed);
+  const failures = snapshot.reads.filter((read) => countsForSweepSource(read) && readFailed(read));
   const groups = failedReadGroups(failures, ({ source, service }) => {
     const naming = carrying
       .filter(

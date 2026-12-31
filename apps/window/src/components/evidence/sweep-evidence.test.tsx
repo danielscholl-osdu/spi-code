@@ -1099,6 +1099,18 @@ const failedRead = (object: string, failure = gatewayFailure, source = "github")
   failure,
 });
 
+it("keeps an optional glab auth failure out of the sweep failure list", async () => {
+  const reads = [failedRead("auth", "signed out", "glab")];
+  const view = await render(
+    <SweepEvidence snapshot={{ ...snapshot(areas()), reads }} sweep={null} now={now} />,
+  );
+  try {
+    expect(failedRows(view.container)).toHaveLength(0);
+  } finally {
+    await view.cleanup();
+  }
+});
+
 // Literal read sources in core's collect/* and sweep/{areas,sweeper}, plus repo-backed reads.
 it.each([
   ...AREAS.map((source) => [source, AREA_NAMES[source], ""]),

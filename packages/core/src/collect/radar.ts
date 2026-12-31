@@ -4,7 +4,7 @@
 import type { CoreContext } from "../context.js";
 import type { ReadRecord } from "../evidence/index.js";
 import type { DiffFact, MrFact, RadarFacts, UpstreamFact } from "../facts.js";
-import { encodeProject, type Gh, type Glab } from "../forge.js";
+import { encodeProject, ForgeError, type Gh, type Glab } from "../forge.js";
 import { parseFilter } from "../model/filter.js";
 import { forkOwned } from "../model/radar.js";
 import { branchObject, mergeRequestListObject, upstreamBranch } from "../upstream/branch.js";
@@ -185,7 +185,9 @@ export async function readRadar(
             `projects/${encodeProject(source)}/${full.object}`,
           );
           if (read.sha === full.sha) diffs = fillHunks(diffs, read.changes ?? []);
-        } catch {
+        } catch (error) {
+          if (error instanceof ForgeError && error.kind === "signin")
+            out.reads.push({ ...record(source, full.object), failure: error.message });
           // The read stays cut below and is retried next sweep.
         }
       }

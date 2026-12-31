@@ -89,10 +89,7 @@ export interface SetupServiceOptions {
   readonly intervalMs?: number;
 }
 
-export const GITLAB_AREAS_REASON =
-  "The GitLab areas (upstream, radar) are disabled until glab is ready.";
-export const GLAB_UNREAD_REASON =
-  "glab has not been read yet, so the GitLab areas (upstream, radar) may be incomplete.";
+export const GLAB_UNREAD_REASON = "SPI Code has not checked glab yet.";
 const GLAB_TOKEN_NEEDED = "Paste a GitLab token to sign in glab.";
 const SEAT_FAILED = "The Copilot seat check did not complete.";
 const BUDGET_FAILED = "The GitHub API budget check did not complete.";
@@ -280,7 +277,7 @@ export class SetupService {
     this.flows.clear();
   }
 
-  /** Doctor for the sweep: partial while glab cannot read GitLab, or has not been read itself. */
+  /** The doctor reports glab readiness independently of the sweep's GitLab reads. */
   doctor(): DoctorView {
     this.doctorReads++;
     if (!this.glab) {
@@ -288,7 +285,7 @@ export class SetupService {
       return { state: "partial", problems: [GLAB_UNREAD_REASON] };
     }
     if (this.glab.state === "ready") return { state: "clear", problems: [] };
-    return { state: "partial", problems: [this.glab.reason ?? GITLAB_AREAS_REASON] };
+    return { state: "partial", problems: [this.glab.reason ?? "glab is not ready."] };
   }
 
   /** Re-reads every tool, broadcasts a change, and starts or stops the sweep to match. */
@@ -564,9 +561,6 @@ export class SetupService {
       await this.gate(true).catch(this.options.onError);
     }
     const glab = await glabRead;
-    if (glab.state !== "ready") {
-      glab.reason = glab.reason ? `${glab.reason} ${GITLAB_AREAS_REASON}` : GITLAB_AREAS_REASON;
-    }
     this.glab = glab;
     this.correctUnread();
     const seat =

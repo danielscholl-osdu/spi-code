@@ -62,7 +62,7 @@ const SIGNED_OUT: Record<ToolId, string> = {
   copilot: "Signed out · threads can't start",
   git: "Signed out",
   gh: "Signed out · GitHub not read",
-  glab: "Signed out · Upstream GitLab and radar not read",
+  glab: "Signed out · Sign in to check where you can push",
 };
 const CLASSIC = "Classic ghp_ token · remove it, then sign in to gh in your browser";
 const RUNNING: readonly string[] = ["starting", "device-code", "waiting"];
