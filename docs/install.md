@@ -49,7 +49,7 @@ In v0.1.0, a thread on Windows asks and reads only. Copilot has no file tools th
 
 You need a GitHub account with a Copilot seat and access to the SPI forks you run. Upstream views also need a GitLab account on `community.opengroup.org`.
 
-On first launch, SPI Code checks git, the GitHub CLI (`gh`), the GitLab CLI (`glab`) and your Copilot seat, and proves `gh` can read the program before the first sweep. What you see next depends on Watch, the part of SPI Code that reads the forks. It needs git and `gh`.
+On first launch, SPI Code looks at git, the GitHub CLI (`gh`), the GitLab CLI (`glab`) and your Copilot seat, and checks whether `gh` can read the program before the first sweep. What you see next depends on Watch, the part of SPI Code that reads the forks. It needs git and `gh`.
 
 - **Something Watch needs is missing or refused:** Settings opens on General. Its Tools card lists each tool, with one action to fix each one that needs it. Once git and `gh` are ready, choose Go to Today.
 - **Watch has what it needs:** SPI Code goes to Today and starts the first sweep. Settings doesn't open. If `glab` or Copilot still needs you, the Settings button in the sidebar shows a dot.

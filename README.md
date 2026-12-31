@@ -74,7 +74,7 @@ In v0.1.0, a thread on Windows asks and reads only. Copilot has no file tools th
 - A GitHub account with a Copilot seat and access to the forks you run.
 - For upstream views, a GitLab account on `community.opengroup.org`.
 
-SPI Code signs in through the [GitHub CLI](https://cli.github.com) and the GitLab CLI. You don't need to install either first. On first launch, SPI Code checks its tools and proves `gh` can read the program before the first sweep. If something Watch needs is missing or refused, Settings opens, with one action to fix each. Settings can install `gh` and `glab` and sign each in. Otherwise SPI Code goes to Today.
+SPI Code signs in through the [GitHub CLI](https://cli.github.com) and the GitLab CLI. You don't need to install either first. On first launch, SPI Code looks for its tools and checks whether `gh` can read the program before the first sweep. If something Watch needs is missing or refused, Settings opens, with one action to fix each. Settings can install `gh` and `glab` and sign each in. Otherwise SPI Code goes to Today.
 
 ### Updates
 
