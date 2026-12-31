@@ -957,7 +957,8 @@ async function measure(
           headers: parts.map(([, header]) => ({ rect: rect(header), rule: parseFloat(getComputedStyle(header).borderBottomWidth) })) };
       }
       case "settings":
-        return { rule: "settings", viewport, dialog: rect(element("[role=dialog].settings")) };
+        return { rule: "settings", viewport, dialog: rect(element("[role=dialog].settings")),
+          controls: [...document.querySelectorAll(".settings-header > :not(.settings-spacer)")].map(rect) };
       case "drag": {
         const controls = element(".shell").dataset.windowControls;
         const overlay = navigator.windowControlsOverlay;
@@ -1814,7 +1815,20 @@ export async function captureSmokeViews(
                 requestId: ghRequest,
                 state: "completed",
               });
-            fixture(window, "setup.state", ready);
+            fixture(
+              window,
+              "setup.state",
+              surface.id === first.id
+                ? {
+                    ...ready,
+                    tools: ready.tools.map((tool) =>
+                      tool.tool === "copilot" || tool.tool === "glab"
+                        ? { tool: tool.tool, state: "signed-out", action: "signin" }
+                        : tool,
+                    ),
+                  }
+                : ready,
+            );
             if (surface.id !== first.id) await closeSettings(window);
           }
           if (surface.id === "strip-20")

@@ -74,6 +74,10 @@ button.settings-chip { cursor: pointer; }
 .settings-header > .settings-chip + .settings-chip { margin-left: -8px; }
 .settings-ready { gap: 8px; padding: 0 4px 0 10px; background: var(--success-surface); color: var(--success-text); }
 .settings-ready-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+/* Below this window width both chips and Close don't fit one row; the green chip keeps its dot and button. */
+@media (max-width: 807px) {
+  .settings-ready-words { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 .settings-ready button {
   display: inline-flex;
   align-items: center;

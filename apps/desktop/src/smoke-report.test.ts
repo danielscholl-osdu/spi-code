@@ -244,6 +244,11 @@ function geometry(surface: string, width: number): SmokeGeometry[] {
           rule,
           viewport: rect(0, 0, width, 800),
           dialog: rect((width - Math.min(760, width - 48)) / 2, 80, Math.min(760, width - 48), 680),
+          controls: [
+            rect((width - Math.min(760, width - 48)) / 2 + 24, 94, 63, 28),
+            rect((width - Math.min(760, width - 48)) / 2 + 103, 91, 164, 34),
+            rect((width + Math.min(760, width - 48)) / 2 - 42, 93, 30, 30),
+          ],
         };
       case "overlay-drag":
         return {

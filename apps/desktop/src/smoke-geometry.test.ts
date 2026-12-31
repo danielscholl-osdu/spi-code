@@ -35,10 +35,11 @@ const window: SmokeGeometry = {
   scroll: { width: 1440, height: 800 },
   panes: [rect(0, 0, 232, 800), rect(232, 0, 1208, 800)],
 };
-const settings: SmokeGeometry = {
+const settings: Extract<SmokeGeometry, { rule: "settings" }> = {
   rule: "settings",
   viewport: rect(0, 0, 740, 800),
   dialog: rect(24, 100, 692, 600),
+  controls: [rect(49, 114, 63, 28), rect(128, 111, 164, 34), rect(673, 113, 30, 30)],
 };
 const sidebarToggle = { label: "Toggle sidebar", rect: rect(76, 8, 28, 28) };
 const titleControl = { label: "Pin", rect: rect(542, 8, 240, 28) };
@@ -302,8 +303,21 @@ it.each([
   expect(() => assertSmokeGeometry({ ...settings, dialog })).toThrow(/Settings/);
 });
 
+it("fails a Settings header control that runs past the dialog, as Close did at 740 px", () => {
+  const close = rect(742, 113, 30, 30);
+  expect(() =>
+    assertSmokeGeometry({ ...settings, controls: [...settings.controls.slice(0, 2), close] }),
+  ).toThrow(/header control/);
+  expect(() => assertSmokeGeometry({ ...settings, controls: [] })).toThrow(/header/);
+});
+
 it("accepts the wide Settings maximum and rejects a wider dialog", () => {
-  const wide = { ...settings, viewport: rect(0, 0, 1440, 800), dialog: rect(340, 80, 760, 680) };
+  const wide = {
+    ...settings,
+    viewport: rect(0, 0, 1440, 800),
+    dialog: rect(340, 80, 760, 680),
+    controls: [rect(365, 94, 63, 28), rect(444, 91, 164, 34), rect(1058, 93, 30, 30)],
+  };
   expect(() => assertSmokeGeometry(wide)).not.toThrow();
   expect(() => assertSmokeGeometry({ ...wide, dialog: rect(340, 80, 761, 680) })).toThrow();
   expect(() => assertSmokeGeometry({ ...wide, dialog: rect(340, 80, 760, 681) })).toThrow();

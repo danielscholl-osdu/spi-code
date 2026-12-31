@@ -438,8 +438,12 @@ it.each(cases)(
             ? "failure"
             : "attention",
     );
+    const blocksCopilot =
+      tool === "gh" && ["classic-token", "missing", "installing", "failed"].includes(status);
     for (const other of tools.filter((item) => item !== tool))
-      expect(line(label(other))).toBe("Ready");
+      expect(line(label(other))).toBe(
+        blocksCopilot && other === "copilot" ? "Waits on gh" : "Ready",
+      );
     if (!button) return;
     await act(async () => endButtons(name)[0]?.click());
     expect(sent()).toEqual([request]);

@@ -26,7 +26,7 @@ export type SmokeGeometry =
       /** Device pixels per CSS pixel; 1 when the probe did not say. */
       scale?: number;
     }
-  | { rule: "settings"; viewport: SmokeRect; dialog: SmokeRect }
+  | { rule: "settings"; viewport: SmokeRect; dialog: SmokeRect; controls: SmokeRect[] }
   | { rule: "sweep-visible"; viewport: SmokeRect; panel: SmokeRect; elements: SmokeRect[] }
   | {
       rule: "failed-reads";
@@ -271,6 +271,18 @@ export function assertSmokeGeometry(value: unknown): asserts value is SmokeGeome
         viewport.y + viewport.height - dialog.y - dialog.height,
       ])
         assert(margin >= 23.98, `Settings edge margin is ${margin} px, below 24`);
+      assert(
+        Array.isArray(value.controls) && value.controls.length >= 3,
+        "Settings header has no title, tabs and Close",
+      );
+      for (const control of value.controls) {
+        rect(control);
+        assert(
+          control.x >= dialog.x - 0.02 &&
+            control.x + control.width <= dialog.x + dialog.width + 0.02,
+          `A Settings header control spans ${control.x} to ${control.x + control.width}, outside the dialog`,
+        );
+      }
       break;
     }
     case "drag": {

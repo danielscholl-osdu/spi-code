@@ -10,7 +10,8 @@ The rule for every part: a dot and a word when a thing is fine, and one line whe
 - The chip sits at the top right, left of Close. It reads "N tools need you" ("1 tool needs you"), amber, and red once a tool has failed. It is absent when nothing needs the operator. On Models it is a button that opens General.
 - The chip counts amber and red rows only. Ready, installing and waiting rows are not counted. The chip, the rows and the sidebar's Settings dot read one rule, so a row is counted exactly when its dot is amber or red.
 - On first launch, once git and gh are ready, a green chip reads "Watch is ready" with Go to Today. While rows still need the operator, a second chip beside it reads "N tools still need you", red if one failed. The green chip stays until Settings closes; closing it then lands on Today. After that, an all-ready General has no chip.
-- Every opener (the footer row, Cmd-comma, Find, the tray, the first not-ready state) opens General. The model picker's Choose models… opens Models.
+- Cmd-comma and the footer row reopen the tab Settings last showed, General the first time. A link to a tool or to About, and the first not-ready state, open General. The model picker's Choose models… opens Models.
+- Below an 808 px window, the green chip keeps its dot and Go to Today and drops the words "Watch is ready", so both chips, the tabs and Close stay on one row. A screen reader still hears the words.
 
 ## General
 

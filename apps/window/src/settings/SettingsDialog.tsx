@@ -270,7 +270,9 @@ export function SettingsDialog({
             {watchReady && (
               <span className="settings-chip settings-ready">
                 <span className="settings-ready-dot" aria-hidden />
-                <span role="status">Watch is ready</span>
+                <span className="settings-ready-words" role="status">
+                  Watch is ready
+                </span>
                 <button type="button" onClick={() => changeOpen(false)}>
                   Go to Today
                 </button>

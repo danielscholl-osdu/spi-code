@@ -190,7 +190,7 @@ export function rowStatus(tool: Tool, input: ReadinessInput): RowStatus {
       action: null,
     };
   }
-  if (id === "copilot" && tool.state !== "ready" && gh && GH_BLOCKS_COPILOT.has(gh.state))
+  if (id === "copilot" && gh && GH_BLOCKS_COPILOT.has(gh.state))
     return { ...base, tone: "waiting", text: "Waits on gh", action: null };
   // The host adds to the reason it sends for a refused glab token; the hover still has it whole.
   const said =

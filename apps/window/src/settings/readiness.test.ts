@@ -191,3 +191,20 @@ it("never offers Copilot an install, and gives a waiting row no action", () => {
   );
   expect(waits).toMatchObject({ tone: "waiting", text: "Waits on gh", action: null });
 });
+
+it("has a Copilot seat the host still reads as ready wait on a gh that failed, and counts only gh", () => {
+  const copilot: Tool = { tool: "copilot", state: "ready", action: null };
+  const gh: Tool = {
+    tool: "gh",
+    state: "failed",
+    action: "attention",
+    reason: "gh auth status did not answer within 30 seconds",
+  };
+  const rows = input([copilot, ready("git"), gh, ready("glab")]);
+  expect(rowStatus(copilot, rows)).toMatchObject({
+    tone: "waiting",
+    text: "Waits on gh",
+    action: null,
+  });
+  expect(readinessCount(rows)).toMatchObject({ count: 1, tone: "failure" });
+});
