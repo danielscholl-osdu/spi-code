@@ -197,8 +197,20 @@ function gitlabRefused(status: number, body: string): boolean {
   }
 }
 
+// glab 1.141 prints no HTTP status for this GraphQL refusal.
+const invalidGraphqlToken = z.strictObject({
+  errors: z.tuple([z.strictObject({ message: z.literal("Invalid token") })]),
+});
+
 /** A project can be missing. Only an access refusal from GitLab itself calls for sign-in. */
-export function gitlabReadRefused(stderr: string, body: string): boolean {
+export function gitlabReadRefused(stderr: string, body: string, graphql: boolean): boolean {
+  if (graphql && stderr.trim() === "glab: Invalid token") {
+    try {
+      return invalidGraphqlToken.safeParse(JSON.parse(body)).success;
+    } catch {
+      return false;
+    }
+  }
   const status = statusIn(stderr);
   return (status === 401 || status === 403) && /^glab: /m.test(stderr) && gitlabRefused(status, body);
 }

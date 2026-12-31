@@ -511,7 +511,12 @@ test.each(["gh", "glab", "neither"] as const)(
         kind: "source",
         source: "auth",
         ...(tool === "gh"
-          ? { state: "failed", code: "signin", reason: sweeper.facts.auth.data?.gh.detail }
+          ? {
+              state: "failed",
+              code: "signin",
+              signinTool: "gh",
+              reason: sweeper.facts.auth.data?.gh.detail,
+            }
           : { state: "read" }),
       }),
     );
@@ -523,14 +528,19 @@ test.each(["gh", "glab", "neither"] as const)(
   },
 );
 
-// glab api writes the response body to stdout and its HTTP status to stderr.
+// glab 1.141 reports GitLab's 401 without the HTTP status for GraphQL.
+const invalidGraphqlToken = {
+  stdout: '{"errors":[{"message":"Invalid token"}]}',
+  stderr: "glab: Invalid token\n",
+  exit: 1,
+};
 const unauthorized = {
   stdout: '{"message":"401 Unauthorized"}',
   stderr: "glab: 401 Unauthorized (HTTP 401)\n",
   exit: 1,
 };
 test.each([
-  ["upstream", "rootRef", unauthorized],
+  ["upstream", "rootRef", invalidGraphqlToken],
   [
     "upstream",
     "/repository/branches/",
@@ -549,7 +559,7 @@ test.each([
       exit: 1,
     },
   ],
-  ["radar", "mergeRequests", unauthorized],
+  ["radar", "mergeRequests", invalidGraphqlToken],
 ] as const)("only %s needs glab when GitLab refuses %s", async (source, match, refusal) => {
   const h = harness();
   h.setRoute((cmd, args) => {
@@ -562,13 +572,44 @@ test.each([
   await sweeper.sweep();
   expect(events).toContainEqual(expect.objectContaining({ source: "auth", state: "read" }));
   expect(events.filter((event) => "code" in event && event.code === "signin")).toEqual([
-    expect.objectContaining({ source, state: "failed", reason: expect.stringContaining("glab") }),
+    expect.objectContaining({
+      source,
+      state: "failed",
+      signinTool: "glab",
+      reason: expect.stringContaining("glab"),
+    }),
   ]);
   h.setRoute(undefined);
   events.length = 0;
   await sweeper.sweep({ force: true });
   for (const area of ["auth", "upstream", "radar"]) {
     expect(events).toContainEqual(expect.objectContaining({ source: area, state: "read" }));
+  }
+});
+
+test("an expired glab token fails Upstream at rootRef before any REST branch read", async () => {
+  const h = harness();
+  let branchReads = 0;
+  h.setRoute((cmd, args) => {
+    if (cmd !== "glab") return;
+    if (args[0] === "auth") return SIGNED_OUT.glab;
+    if (args.some((arg) => arg.includes("/repository/branches/"))) branchReads++;
+    return args[1] === "graphql" ? invalidGraphqlToken : unauthorized;
+  });
+  const events: SweepProgress[] = [];
+  await createSweeper({ ...h.options, progress: (event) => events.push(event) }).sweep();
+  expect(branchReads).toBe(0);
+  expect(events).toContainEqual(expect.objectContaining({ source: "auth", state: "read" }));
+  for (const source of ["upstream", "radar"]) {
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        source,
+        state: "failed",
+        code: "signin",
+        signinTool: "glab",
+        reason: expect.stringContaining("glab"),
+      }),
+    );
   }
 });
 
@@ -609,6 +650,10 @@ test("a refused full diff names glab even after both sign-ins passed and the MR 
 
 test.each([
   { stdout: "", stderr: "", exit: null, error: "spawn glab ENOENT" },
+  { ...invalidGraphqlToken, stdout: "<html>proxy</html>" },
+  { ...invalidGraphqlToken, stderr: "glab: Invalid token (HTTP 502)" },
+  { ...invalidGraphqlToken, stdout: '{"errors":[{"message":"Invalid token"}],"data":null}' },
+  { ...invalidGraphqlToken, exit: 0 },
   { stdout: "<html>proxy</html>", stderr: "glab: HTTP 403", exit: 1 },
   {
     stdout: '{"message":"401 Unauthorized"}',

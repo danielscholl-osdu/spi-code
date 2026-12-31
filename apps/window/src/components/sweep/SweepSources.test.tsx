@@ -253,7 +253,7 @@ it("puts a sign-in failure's reason on the next line with Open Settings, branchi
   const { container, onOpenSettings } = await render(midSweep());
   const upstream = row(container, "upstream");
   expect(upstream?.querySelector(".sweep-why")?.textContent).toBe(
-    "glab is not signed in to community.opengroup.org.Open Settings",
+    "GitLab refused a read. Check your glab sign-in in Settings.Open Settings",
   );
   await act(async () => upstream?.querySelector("button")?.click());
   expect(onOpenSettings).toHaveBeenCalledOnce();

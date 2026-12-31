@@ -240,7 +240,7 @@ export function smokeSweepProgress() {
         startedAt: after(117),
         endedAt: after(118),
         code: "signin",
-        reason: "glab is not signed in to community.opengroup.org.",
+        reason: "GitLab refused a read. Check your glab sign-in in Settings.",
       },
       { source: "radar", state: "reading", startedAt: after(118) },
       { source: "security", state: "waiting" },

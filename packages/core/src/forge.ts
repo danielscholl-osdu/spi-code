@@ -23,6 +23,12 @@ export class ForgeError extends Error {
   }
 }
 
+export class ForgeSigninError extends ForgeError {
+  constructor(readonly tool: "gh" | "glab", message: string, code: number) {
+    super(message, code, "signin");
+  }
+}
+
 export interface GqlError {
   type?: string;
   path?: (string | number)[];
@@ -486,7 +492,7 @@ export class Glab {
   constructor(private readonly exec: Exec, private readonly counter: CallCounter = { calls: 0 }) {}
 
   /** Each area has its own client. A refusal survives collectors turning errors into read records. */
-  refusal?: ForgeError;
+  refusal?: ForgeSigninError;
 
   private async api<T>(name: string, args: string[], timeoutMs: number): Promise<T> {
     this.counter.calls++;
@@ -501,8 +507,8 @@ export class Glab {
       },
     });
     if (!res.ok) {
-      if (res.code && !oversized && gitlabReadRefused(output.stderr, output.stdout)) {
-        this.refusal = new ForgeError("GitLab refused a read by glab.", res.code, "signin");
+      if (res.code && !oversized && gitlabReadRefused(output.stderr, output.stdout, args[0] === "graphql")) {
+        this.refusal = new ForgeSigninError("glab", "GitLab refused a read by glab.", res.code);
         throw this.refusal;
       }
       throw new ForgeError(`glab api ${name}: ${res.error}`, res.code);

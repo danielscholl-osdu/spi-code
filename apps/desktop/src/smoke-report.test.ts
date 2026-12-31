@@ -34,7 +34,7 @@ const rect = (x: number, y: number, width: number, height: number) => ({ x, y, w
 const firstSweepQualifiers: Record<string, string[]> = {
   "first-sweep-running": [
     "First sweep · 9 of 12 sources done",
-    "First sweep is reading the program. 6 run lists cut short; rest read. 3 reads failed. Reads failed for 3 services: unit, crs-catalog, crs-conversion. waits for GitHub budget · after 09:10. glab is not signed in. Open Settings",
+    "First sweep is reading the program. 6 run lists cut short; rest read. 3 reads failed. Reads failed for 3 services: unit, crs-catalog, crs-conversion. waits for GitHub budget · after 09:10. GitLab refused a read. Check your glab sign-in in Settings. Open Settings",
   ],
   "first-sweep-throttled": [
     "First sweep · 9 of 12 sources done",
@@ -54,7 +54,7 @@ const firstSweepQualifiers: Record<string, string[]> = {
   ],
   "first-sweep-evidence": [
     "Last read 08:02 · 1 failed",
-    "The sweep Sources 7 of 13 read. 3 reads failed. Read failed: unit, crs-catalog, crs-conversion. waits for GitHub budget · after 09:10. glab is not signed in. Open Settings",
+    "The sweep Sources 7 of 13 read. 3 reads failed. Read failed: unit, crs-catalog, crs-conversion. waits for GitHub budget · after 09:10. GitLab refused a read. Check your glab sign-in in Settings. Open Settings",
   ],
   "first-sweep-refresh": [
     "Last read 08:02 · sweeping, 4 of 12 sources done",

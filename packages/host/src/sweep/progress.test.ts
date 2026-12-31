@@ -30,9 +30,14 @@ const sensitive = "gh auth login stderr: token ghp_NOT_A_REAL_TOKEN_1234567890 c
 
 afterEach(() => vi.useRealTimers());
 
-it.each(["upstream", "radar"] as const)(
-  "names glab without exposing a refused %s read",
-  (source) => {
+it.each([
+  ["upstream", "glab"],
+  ["radar", "glab"],
+  ["releases", "glab"],
+  ["radar", "gh"],
+] as const)(
+  "uses the tool for a refused %s read by %s without exposing the failure",
+  (source, signinTool) => {
     const feed = new SweepProgressFeed({ timers, now: () => epoch, onError: vi.fn() });
     feed.begin(true, null);
     feed.report({
@@ -40,13 +45,14 @@ it.each(["upstream", "radar"] as const)(
       source,
       state: "failed",
       code: "signin",
+      signinTool,
       reason: sensitive,
       endedAt: new Date(epoch).toISOString(),
     });
     expect(feed.latest?.sources.find((entry) => entry.source === source)).toMatchObject({
       state: "failed",
       code: "signin",
-      reason: expect.stringContaining("glab"),
+      reason: signinTool === "glab" ? expect.stringContaining("glab") : safeSweepReason("signin"),
     });
     expect(JSON.stringify(feed.latest)).not.toContain(sensitive);
   },

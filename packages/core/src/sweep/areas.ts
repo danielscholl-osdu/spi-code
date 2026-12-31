@@ -286,7 +286,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
             if (failure && throttled && saysThrottled(failure)) throw new ForgeError(failure, null, "throttle", throttled.resumeAt);
             throw new Error(failure);
           }
-          if (refused) return { ...result, code: "signin" as const, reason: refused.message };
+          if (refused) return { ...result, code: "signin" as const, reason: refused.message, signinTool: refused.tool };
           return result;
         } finally {
           readingSource = undefined;
@@ -310,6 +310,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       glab: await glab.status(),
     };
     return { data, code: signedOut ? "signin" : "other",
+      ...(signedOut ? { signinTool: "gh" as const } : {}),
       ...(!data.gh.ok ? { reason: data.gh.detail } : {}),
       reads: Object.entries(data).map(([source, result]) => ({
       source, object: "auth", observedAt: clock.now().toISOString(), completeness: { kind: "complete" as const },

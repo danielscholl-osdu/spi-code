@@ -10,7 +10,7 @@ import type { CoreContext } from "../context.js";
 import { envelopeOf, type ReadCompleteness, type ReadRecord } from "../evidence/index.js";
 import type { Exec } from "../exec/port.js";
 import { AREAS, type AreaName, emptyFacts, type Facts, type Measured } from "../facts.js";
-import { failureOf, ForgeError, keepFailures } from "../forge.js";
+import { failureOf, ForgeError, ForgeSigninError, keepFailures } from "../forge.js";
 import { buildModel, type Model } from "../model/index.js";
 import { keepStops } from "../model/rollout-stop.js";
 import { type Rollout, rolloutSchema } from "../rollout.js";
@@ -40,6 +40,7 @@ export type SweepSourceProgress = {
     readonly endedAt: string;
     readonly reason?: string;
     readonly code?: SweepReasonCode;
+    readonly signinTool?: ForgeSigninError["tool"];
     readonly completeness?: ReadCompleteness;
     readonly resumeAt?: string;
     readonly incomplete?: { readonly count: number; readonly total: number };
@@ -84,7 +85,7 @@ function failedServices(failed: readonly ReadRecord[], fleet: Fleet | undefined)
 export function sweepReadProgress(
   source: SweepSource, reads: readonly ReadRecord[], endedAt: string,
   failureCode?: SweepReasonCode, failureReason?: string, fleet?: Fleet,
-  judged?: readonly ReadRecord[],
+  judged?: readonly ReadRecord[], signinTool?: ForgeSigninError["tool"],
 ): Exclude<SweepSourceProgress, { state: "reading" }> {
   const records = source === "auth" ? reads.filter(countsForSweepSource) : reads;
   const { completeness } = envelopeOf(records, { intervalMs: 0, now: Date.parse(endedAt) });
@@ -102,6 +103,7 @@ export function sweepReadProgress(
     state,
     completeness,
     ...(reason === undefined ? {} : { reason, code: putOff ? "throttled" : state === "failed" ? failureCode ?? "other" : "limit" }),
+    ...(state === "failed" && failureCode === "signin" && signinTool ? { signinTool } : {}),
     ...(state === "cut" ? { incomplete: { count, total: records.length } } : {}),
     ...(partial ? {
       failed: { count: failedRecords.length, services: failedServices(failedRecords, fleet) },
@@ -135,6 +137,7 @@ export function sweepFailureProgress(
     state: putOff ? "throttled" : "failed",
     reason,
     code: putOff ? "throttled" : code === "throttled" ? "other" : code,
+    ...(error instanceof ForgeSigninError ? { signinTool: error.tool } : {}),
     ...(putOff && error instanceof ForgeError && error.kind === "throttle" ? { resumeAt: error.resumeAt ?? endedAt } : {}),
   };
 }
@@ -181,6 +184,7 @@ export type SweepArea<C> = {
       reads: readonly ReadRecord[];
       code?: SweepReasonCode;
       reason?: string;
+      signinTool?: ForgeSigninError["tool"];
     }>;
     /** Marks an area a throttle stopped as put off; its last records then stand as they were. */
     readonly putOff?: (cache: C, reason: string) => void;
@@ -478,7 +482,7 @@ export class Sweeper<C> {
       const currentRecords = this.reads[area.name] ?? [];
       if (this.opts.progress) {
         const read = sweepReadProgress(
-          area.name, currentRecords, at, result.code, result.reason, input.ctx.fleet, area.judge?.(currentRecords),
+          area.name, currentRecords, at, result.code, result.reason, input.ctx.fleet, area.judge?.(currentRecords), result.signinTool,
         );
         outcome = read.state === "read" || read.state === "cut"
           ? { ...read, ...reusedReads(currentRecords, startedAt) }

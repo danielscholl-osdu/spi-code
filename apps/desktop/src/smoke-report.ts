@@ -421,7 +421,7 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
       /3 reads failed/,
       /Reads failed for 3 services: unit, crs-catalog, crs-conversion\./,
       /waits for GitHub budget.*after 09:10/,
-      /glab is not signed in/,
+      /Check your glab sign-in/,
       /Open Settings/,
     ],
     "first-sweep-throttled": [/GitHub asked SPI Code to slow down/, /Resumes at 09:10/],
@@ -445,7 +445,7 @@ function assertSmokeQualifiers(surfaceId: string, qualifiers: unknown): void {
       /3 reads failed/,
       /Read failed: unit, crs-catalog, crs-conversion\./,
       /waits for GitHub budget.*after 09:10/,
-      /glab is not signed in/,
+      /Check your glab sign-in/,
     ],
   };
   for (const pattern of states[surfaceId] ?? [])
