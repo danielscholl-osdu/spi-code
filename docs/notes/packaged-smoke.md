@@ -39,8 +39,8 @@ envelope. Its left, right and bottom edges must meet the window, and the page
 must not scroll in either axis. The wide four-pane probe checks individual
 adjacency and edges; each header spans its pane's interior width, excluding only
 the divider border, never a scrollbar gutter.
-Settings includes first-launch Readiness over the Watch gate, failed glab sign-in,
-ready Readiness and Appearance. The smoke pins its renderer clock to Nov 6,
+Settings includes first-launch General over the Watch gate, failed glab sign-in,
+ready tool rows and Appearance. The smoke pins its renderer clock to Nov 6,
 09:04 America/Chicago, including `checkedAt`, so the Checked time and reset hint
 are the same on both platforms and in both test time zones.
 Sign-in requests are intercepted in the smoke-only preload path: no live token,

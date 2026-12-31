@@ -43,7 +43,7 @@ const STATION_ICONS: Record<StationIcon, IconName> = {
 const ACTION_WORDS: Record<StationAction, string> = {
   "open-upstream": "Open upstream ↗",
   "check-again": "Check again",
-  readiness: "Open Readiness",
+  readiness: "Open Settings",
 };
 const SQUARES = 5;
 

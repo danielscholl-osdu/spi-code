@@ -117,11 +117,11 @@ function todayTabItems(): PaletteItem[] {
     };
   });
 }
-/** Settings is a dialog, not a place: Find opens it on Readiness, where Setup now lives. */
+/** Settings is a dialog, not a place: Find opens it on General, where the tool rows live. */
 const SETTINGS: PaletteItem = {
   value: "settings",
   label: "Settings",
-  kind: "Readiness",
+  kind: "General",
   keywords: ["Setup", "Appearance"],
   target: { kind: "settings" },
 };

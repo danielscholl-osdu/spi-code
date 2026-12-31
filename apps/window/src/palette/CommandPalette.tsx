@@ -86,7 +86,7 @@ export function CommandPalette({
   open: boolean;
   onOpenChange(open: boolean): void;
   onNavigate(destination: Destination): void;
-  /** Opens Settings on Readiness. */
+  /** Opens Settings on General. */
   onSettings(): void;
 }) {
   const asked = useRef(false);

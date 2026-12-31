@@ -31,7 +31,7 @@ const sources = [
 ] as const;
 
 const reasons: Record<SweepReasonCode, string> = {
-  signin: "A tool needs sign-in or access. Open Settings to check Readiness.",
+  signin: "A tool needs sign-in or access. Open Settings to check it.",
   budget: "This source waits for GitHub budget.",
   throttled: "GitHub asked SPI Code to slow down.",
   cadence: "This source is not due yet.",

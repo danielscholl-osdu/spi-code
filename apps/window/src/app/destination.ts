@@ -55,8 +55,8 @@ export function parseDestination(input: unknown): WindowDestination | undefined 
     : undefined;
 }
 
-/** Native tray and notification clicks use the same validated route as the preload. Readiness and
- * About are Settings, which the shell owns and opens itself. */
+/** Native tray and notification clicks use the same validated route as the preload. A
+ * readiness or About click means Settings, which the shell owns and opens itself. */
 export function openDestination(input: unknown) {
   const destination = parseDestination(input);
   if (destination?.to === "evidence") openFreshness(watchStore.getState().snapshot);

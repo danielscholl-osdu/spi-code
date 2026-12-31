@@ -77,7 +77,7 @@ export function useRegistry(): Registry {
 }
 
 /**
- * Opens Settings on Readiness once when the host's first setup state says Watch is not ready; a
+ * Opens Settings on General once when the host's first setup state says Watch is not ready; a
  * tool that needs attention later opens nothing.
  */
 export function useSetupLanding(openReadiness: () => void) {
