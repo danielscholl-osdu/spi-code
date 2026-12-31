@@ -523,5 +523,5 @@ it("opens an ended command's log only once the host holds it, and says when it i
   expect(view()).not.toHaveProperty("gone");
   expect(view("asked").opens).toBeUndefined();
   expect(view("asked")).not.toHaveProperty("gone");
-  expect(view("gone")).toMatchObject({ opens: undefined, gone: "Log not kept" });
+  expect(view("gone")).toMatchObject({ opens: undefined, gone: "Output not kept" });
 });

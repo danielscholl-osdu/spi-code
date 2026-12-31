@@ -374,7 +374,7 @@ describe("a job's log and checks tabs", () => {
     const shell = await mountJobs();
     await shell.show("old");
     await shell.serve(() => ({ text: "", available: false }));
-    expect(shell.body()?.querySelector(".job-tab-end p")?.textContent).toBe("Log not kept");
+    expect(shell.body()?.querySelector(".job-tab-end p")?.textContent).toBe("Output not kept");
     expect(shell.body()?.textContent).not.toMatch(/End of log|No output|Reading/u);
     await act(async () => showSide("log:missing"));
     await shell.serve(() => ({ text: "" }));
@@ -391,7 +391,7 @@ describe("a job's log and checks tabs", () => {
         : { text: "", nextOffset: 11, available: false },
     );
     expect(pages).toBe(2);
-    expect(shell.body()?.querySelector(".job-tab-end p")?.textContent).toBe("Log not kept");
+    expect(shell.body()?.querySelector(".job-tab-end p")?.textContent).toBe("Output not kept");
     expect(shell.body()?.textContent).not.toContain("first page");
   });
 

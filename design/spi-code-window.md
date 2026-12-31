@@ -80,11 +80,11 @@ The side panel's tabs share its part of the top row.
 Outside a thread nothing opens to the side. A row's detail opens in one of four ways, and each place's page says which of its rows use which.
 
 - A card: a row's headline, pill or cell shows a card on hover, keyboard focus or a click, which pins it. It stays while the pointer or focus is inside it. Escape or a press outside closes every open card, and Escape returns focus to the trigger. A card is at most 600 px wide, stays inside its pane, opens above its trigger for a row low on the page, and fits again when the window or pane resizes.
-- In place: a row opens under itself, in the same column grid, so the table keeps its alignment. Clicking it again, Escape or a click elsewhere closes it.
+- In place: a row opens under itself, in the same column grid, so the table keeps its alignment. Clicking it again, Escape or a click elsewhere closes it. A command opened in a thread's conversation is the exception: its card stays open until its row is clicked again or Escape is pressed with focus in it, and several can be open at once.
 - A popover: a mark on a place opens the one shared popover shell: 420 px wide, or the window less 24 px. It hangs 6 px under what was clicked, flips above when only that side fits, and otherwise takes the roomier side with its own scroll. It stays 12 px inside the window and, when its anchor scrolls out of view, waits at the nearest edge rather than closing. Focus moves in and returns to the opener. Escape, its close button or a click outside closes it, except a click on a control that acts on what is open, such as the footer sweep or Ask about this.
 - A page: Evidence opens in the centre.
 
-An opened row, a card and a popover say only what the row does not: the next step, the cause, the steps in order when there are two, and the source pills. A popover adds a title, because its subject is not otherwise on screen. None has tabs or labels above values. A bar on the Rollout page opens none of these: its facts, each with its label, take a strip inside the card.
+An opened row, a card and a popover say only what the row does not: the next step, the cause, the steps in order when there are two, and the source pills. A popover adds a title, because its subject is not otherwise on screen. None has tabs or labels above values, except an opened command card, which shows its command and, when both printed, labels its stdout and stderr. A bar on the Rollout page opens none of these: its facts, each with its label, take a strip inside the card.
 
 ## Evidence
 
@@ -99,7 +99,7 @@ Evidence is a page in the centre that says how SPI Code knows what it shows.
 ## Words
 
 - No word that does not do work. A mark's sentence is its hover and its accessible name, so no icon or colour is the only thing said.
-- Nothing to say when fine, and a count of what is not. A summary never says more than its source.
+- Nothing to say when fine, and a count of what is not. A summary never says more than its source. A turn's line counts the commands folded into it even when all went well, since a command run on the operator's sign-in is an action; a group says "Ran" only when every command in it started.
 - Core's verb names, error codes and internal names never reach the operator.
 - A feature that is not there takes no space: no "not available yet" sections. [Cut a release](spi-code-releases.md#cut-a-release) is the one exception.
 - Times are local 24-hour clock times, with a relative hint for times ahead. An expired time is never shown as a promise.
@@ -120,7 +120,7 @@ Two palettes, Neutral (the default) and Warm, each in light and dark. The theme 
 | textMuted | Secondary | Reasons, the idle sweep, every sidebar icon, toggle and pin control |
 | placeholder | Labels | Group labels, stamps, counts |
 | accent | Selected or primary | Selection, the primary action, focus rings, the progress line, the sweep's spinner |
-| error | Stopped | Blocked, stopped, a failed read, a red count, the error dot |
+| error | Stopped | Blocked, a stopped sweep or read, a failed read, a red count, the error dot; a command the operator stopped is grey |
 | warning | Needs you or not whole | To do, stale, cut or not read, an amber count, the warning dot |
 | success | Proven good | A check that is earned, applied, merged |
 | work | Under way, needs nothing | Running marks and refresh while work runs |

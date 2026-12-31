@@ -16,7 +16,16 @@ export function Spinner({ size = 13 }: { size?: number }) {
 }
 
 /** Copy, which says so for a moment once the clipboard holds the text. */
-export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+export function CopyButton({
+  text,
+  label = "Copy",
+  shown = "Copy",
+}: {
+  text: string;
+  label?: string;
+  /** The words it shows until the clipboard holds the text. */
+  shown?: string;
+}) {
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;
@@ -32,7 +41,7 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
         void window.spi?.writeClipboard?.(text).then((done) => setCopied(done));
       }}
     >
-      {copied ? "Copied" : "Copy"}
+      {copied ? "Copied" : shown}
     </button>
   );
 }

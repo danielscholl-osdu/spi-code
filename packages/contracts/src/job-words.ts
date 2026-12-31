@@ -67,7 +67,7 @@ export interface JobContext {
   own?: { repository: string; number: number } | undefined;
 }
 
-export const LOG_NOT_KEPT = "Log not kept";
+export const OUTPUT_NOT_KEPT = "Output not kept";
 const UNREPORTED = "Copilot reads this when you next send";
 
 export function elapsed(ms: number): string {
@@ -310,7 +310,7 @@ export function jobView(job: JobSummary, context: JobContext): JobView {
       ...base,
       ...said,
       ...(said.opens === "log" && log ? { opens: undefined } : {}),
-      ...(said.opens === "log" && log === "gone" ? { gone: LOG_NOT_KEPT } : {}),
+      ...(said.opens === "log" && log === "gone" ? { gone: OUTPUT_NOT_KEPT } : {}),
       ...(under ? { detail: under } : {}),
       ...(unreported && failedCheck ? { note: UNREPORTED } : {}),
       line: {

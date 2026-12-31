@@ -421,7 +421,7 @@ export const THREAD_JOB_SCENES: readonly Scene[] = [
     events: journal([...SECOND, ...turn("t4", "09:07:45", undefined, undefined, undefined)]),
     jobs: [WAIT_FAILED, RAN],
     shows: ["Ended · exit 0 · ran 3m 44s · 09:07", "Tests run: 86", "Log"],
-    hides: ["Log not kept"],
+    hides: ["Output not kept"],
   },
   {
     ...quiet,
@@ -481,7 +481,7 @@ export const THREAD_JOB_SCENES: readonly Scene[] = [
       "Failed · exit 1",
       "Could not start · no service named legl",
       "Stopped · ran 2m 33s",
-      "Log not kept",
+      "Output not kept",
     ],
   },
   {
@@ -535,7 +535,7 @@ export const THREAD_JOB_SCENES: readonly Scene[] = [
     name: "6-line",
     status: "Waiting on a job",
     width: 740,
-    shows: ["Running spi test legal"],
+    shows: ["spi test legal · Running · "],
     hides: ["Show card"],
   },
   {
@@ -861,7 +861,7 @@ export async function captureThreadJobs(context: ThreadJobsCapture): Promise<str
         await js(`document.querySelector('[aria-controls="thread-card"]').click()`);
       for (const step of scene.press ?? []) {
         if (step === "scroll-top") {
-          await rendered(`document.querySelector(".job-line")`);
+          await rendered(`document.querySelector(".job-line, .cmd-line")`);
           await js(`document.querySelector(".thread-scroll").scrollTop = 0`);
           continue;
         }

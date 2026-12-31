@@ -151,7 +151,7 @@ it("says a command's log was not kept, with nothing to open", () => {
   draw(row);
   list([{ ...ended, outcome: "succeeded", exitCode: 0, ending: "exited" }]);
   replyLog({ text: "", available: false });
-  expect(host.querySelector(".job-gone")?.textContent).toBe("Log not kept");
+  expect(host.querySelector(".job-gone")?.textContent).toBe("Output not kept");
   expect(host.querySelector("button")).toBeNull();
   const asked = () => posted().filter(({ type }) => type === "thread.job.log");
   draw(row, true);
@@ -177,7 +177,7 @@ it("stops offering a log the host has since dropped", () => {
   expect(button("Log")).toBeTruthy();
   list([ran]);
   replyLog({ text: "", available: false });
-  expect(host.querySelector(".job-gone")?.textContent).toBe("Log not kept");
+  expect(host.querySelector(".job-gone")?.textContent).toBe("Output not kept");
   expect(host.querySelector("button")).toBeNull();
 });
 

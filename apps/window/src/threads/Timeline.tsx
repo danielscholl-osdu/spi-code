@@ -7,16 +7,34 @@ import {
   type ThreadWireEvent,
   turnSources,
 } from "@spi-code/contracts";
-import { type MutableRefObject, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  type MutableRefObject,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { useStore } from "zustand";
 import { useNow } from "../components/evidence/useNow.js";
 import { Icon } from "../components/icons/Icon.js";
 import { clockTime, Time, until } from "../time.js";
 import { cardDetail } from "./CardRows.js";
+import { CommandRowView, CommandsLine, MoreLine } from "./CommandRow.js";
 import { elapsed } from "./entries.js";
+import { JobParts } from "./JobParts.js";
 import { JobRow } from "./JobRow.js";
+import { jobsStore } from "./jobs-store.js";
 import { Markdown } from "./Markdown.js";
 import { CopyButton, RequestPill, Spinner } from "./parts.js";
-import { type AnswerRow, type TimelineRow, type TurnRow, timelineRows, turnWords } from "./rows.js";
+import {
+  type AnswerRow,
+  type JobFacts,
+  type TimelineRow,
+  type TurnRow,
+  timelineRows,
+  turnWords,
+} from "./rows.js";
 import type {
   AgentEntry,
   Notice,
@@ -26,6 +44,7 @@ import type {
   ToolCall,
   UserMessage,
 } from "./types.js";
+import { useJobs } from "./use-jobs.js";
 import { VirtualList } from "./VirtualList.js";
 
 const WAITS: Record<NonNullable<UserMessage["waits"]>, string> = {
@@ -117,16 +136,43 @@ function LiveLine({ row }: { row: TurnRow }) {
   );
 }
 
-function FoldLine({ row, toggle }: { row: TurnRow; toggle(id: string): void }) {
-  if (!row.folds) return <p className="thread-fold">{turnWords(row)}</p>;
+function FoldIcon({ tone }: { tone: TurnRow["tone"] }) {
+  return (
+    <span className="thread-fold-icon" data-tone={tone} aria-hidden="true">
+      <Icon
+        name={tone === "error" ? "circleX" : tone === "warning" ? "alert" : "steps"}
+        size={14}
+        stroke={tone ? 2 : 1.75}
+      />
+    </span>
+  );
+}
+
+/** "Worked for 20s · 4 commands · 1 failed": the ended turn's line, with an icon for how it went. */
+function FoldLine({ row, toggle }: { row: TurnRow; toggle(row: TurnRow): void }) {
+  const words = (
+    <>
+      <FoldIcon tone={row.tone} />
+      <span>
+        {turnWords(row)}
+        {row.commands && row.commands.length > 0 && (
+          <>
+            {" · "}
+            <JobParts parts={row.commands} />
+          </>
+        )}
+      </span>
+    </>
+  );
+  if (!row.folds) return <p className="thread-fold">{words}</p>;
   return (
     <button
       type="button"
       className="thread-fold thread-quiet"
       aria-expanded={row.open}
-      onClick={() => toggle(row.id)}
+      onClick={() => toggle(row)}
     >
-      {turnWords(row)}
+      {words}
       <Icon name="chevR" size={13} className="thread-turns" />
     </button>
   );
@@ -169,10 +215,11 @@ function StepRow({
         title={busy ? words.busy : words.done}
         onClick={() => toggle(row.id)}
       >
-        <span className="thread-slot" aria-hidden="true">
-          {busy ? <Spinner /> : <Icon name="chevR" size={12} className="thread-turns" />}
+        <span className="thread-slot thread-step-icon" aria-hidden="true">
+          {busy ? <Spinner /> : <Icon name="fileText" size={13} />}
         </span>
         <span className="thread-step-words">{busy ? words.busy : words.done}</span>
+        <Icon name="chevR" size={12} className="thread-turns" />
         {status === "failed" && <span className="thread-step-state">Failed</span>}
         {status === "blocked" && <span className="thread-step-state">Blocked by sandbox</span>}
         {status === "unknown" && <span className="thread-step-state">Did not finish</span>}
@@ -407,15 +454,24 @@ function AnswerView({
   events,
   last,
   actions,
+  draw,
 }: {
   row: AnswerRow;
   events: readonly ThreadWireEvent[];
   last: boolean;
   actions: RowActions;
+  draw(row: TimelineRow): ReactNode;
 }) {
   return (
     <article className="thread-assistant" aria-busy={row.streaming || undefined}>
       <Markdown text={row.text} onOpenLink={actions.onOpenLink} resolve={actions.resolve} />
+      {row.after && (
+        <div className="thread-after">
+          {row.after.map((job) => (
+            <div key={job.id}>{draw(job)}</div>
+          ))}
+        </div>
+      )}
       {row.ends && last && actions.continueIn}
       {row.ends && (
         <p className="thread-answer-foot">
@@ -439,17 +495,48 @@ const ESTIMATES: Record<TimelineRow["kind"], number> = {
   receipt: 56,
   host: 27,
   sandbox: 40,
+  command: 28,
+  commands: 28,
+  more: 28,
 };
-const WORK: ReadonlySet<TimelineRow["kind"]> = new Set(["call", "job", "note", "agent", "host"]);
+const WORK: ReadonlySet<TimelineRow["kind"]> = new Set([
+  "call",
+  "job",
+  "note",
+  "agent",
+  "host",
+  "command",
+  "commands",
+  "more",
+]);
+/** Rows that stand under a folded turn's line. */
+const OUTSIDE: ReadonlySet<TimelineRow["kind"]> = new Set(["job", "command", "commands"]);
 const estimate = (row: TimelineRow) => ESTIMATES[row.kind];
 const itemKey = (row: TimelineRow) => row.id;
 /** Steps of one stretch sit close; so do SPI Code's own lines. */
 const tight = (row: TimelineRow, next: TimelineRow | undefined) =>
   next !== undefined &&
   WORK.has(next.kind) &&
-  (WORK.has(row.kind) || (row.kind === "turn" && next.kind === "job"));
+  (WORK.has(row.kind) || (row.kind === "turn" && !row.open && OUTSIDE.has(next.kind)));
 
 const NO_EVENTS: readonly ThreadWireEvent[] = [];
+const NO_STOPPING: Readonly<Record<string, true>> = {};
+
+/** What the host lists of the jobs in the conversation's thread. */
+function useJobFacts(entries: readonly TimelineEntry[]): JobFacts {
+  const threadId = entries.find((entry) => entry.kind === "job")?.threadId ?? "";
+  const { jobs, lost } = useJobs(threadId);
+  const stopping = useStore(jobsStore, (state) => (threadId ? state.stopping : NO_STOPPING));
+  return useMemo(() => {
+    const prefix = `${threadId}\0`;
+    const stopped = new Set(
+      Object.keys(stopping).flatMap((key) =>
+        key.startsWith(prefix) ? key.slice(prefix.length) : [],
+      ),
+    );
+    return { jobs, lost, stopping: stopped };
+  }, [threadId, jobs, lost, stopping]);
+}
 const NO_ACTIONS: RowActions = {};
 
 export function Timeline({
@@ -478,7 +565,33 @@ export function Timeline({
       }),
     [],
   );
-  const rows = useMemo(() => timelineRows(entries, toggled), [entries, toggled]);
+  const facts = useJobFacts(entries);
+  const rows = useMemo(() => timelineRows(entries, toggled, facts), [entries, toggled, facts]);
+  /** Opening a turn opens the groups that hold an opened card, so the card stays in view. */
+  const toggleTurn = useCallback(
+    (row: TurnRow) =>
+      setToggled((current) => {
+        const next = new Set(current);
+        if (!next.delete(row.id)) next.add(row.id);
+        if (!row.open) for (const id of row.opens ?? []) next.add(id);
+        return next;
+      }),
+    [],
+  );
+  // A card opened while its turn worked stays open when the turn ends, so the fold does too.
+  const working = useMemo(
+    () => rows.flatMap((row) => (row.kind === "turn" && row.state === "running" ? row.id : [])),
+    [rows],
+  );
+  const [worked, setWorked] = useState<readonly string[]>(working);
+  if (worked.join() !== working.join()) {
+    setWorked(working);
+    const kept = rows.filter(
+      (row): row is TurnRow =>
+        row.kind === "turn" && worked.includes(row.id) && !row.open && !!row.holds,
+    );
+    if (kept.length) setToggled((current) => new Set([...current, ...kept.map(({ id }) => id)]));
+  }
   const lastAnswer = rows.filter((row) => row.kind === "answer").at(-1)?.id;
   const draw = (row: TimelineRow) => {
     switch (row.kind) {
@@ -488,7 +601,7 @@ export function Timeline({
         return row.state === "running" || row.pausedAt !== undefined ? (
           <LiveLine row={row} />
         ) : (
-          <FoldLine row={row} toggle={toggle} />
+          <FoldLine row={row} toggle={toggleTurn} />
         );
       case "note":
         return (
@@ -500,6 +613,14 @@ export function Timeline({
         return <StepRow row={row} open={toggled.has(row.id)} toggle={toggle} actions={actions} />;
       case "job":
         return <JobRow row={row} working={running} actions={actions} />;
+      case "command":
+        return (
+          <CommandRowView row={row} working={running} toggle={toggle} onJobTab={actions.onJobTab} />
+        );
+      case "commands":
+        return <CommandsLine row={row} toggle={toggle} />;
+      case "more":
+        return <MoreLine row={row} toggle={toggle} />;
       case "agent":
         return <AgentRow row={row} actions={actions} />;
       case "notice":
@@ -515,6 +636,7 @@ export function Timeline({
             events={events}
             last={row.id === lastAnswer && !running}
             actions={actions}
+            draw={draw}
           />
         );
       case "host":

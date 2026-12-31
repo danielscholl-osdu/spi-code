@@ -1,7 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { JobSummary, ThreadAgent, ThreadWireEvent } from "@spi-code/contracts";
+import {
+  type JobSummary,
+  partsText,
+  type ThreadAgent,
+  type ThreadWireEvent,
+} from "@spi-code/contracts";
 import { expect, it } from "vitest";
 import { elapsed, threadEntries } from "./entries.js";
 import { ledgerJobs } from "./jobs.js";
@@ -902,7 +907,10 @@ it("draws an spi call that started a job as the job, and keeps a refused or unre
     expect.objectContaining({ kind: "call", id: "s4", status: "done" }),
   ]);
   expect(work[1]).not.toHaveProperty("ended.result");
-  expect(timelineRows(entries, new Set()).filter(({ kind }) => kind === "job")).toHaveLength(2);
+  const rows = timelineRows(entries, new Set());
+  expect(rows.filter(({ kind }) => kind === "command").map(({ id }) => id)).toEqual(["cmd:j2"]);
+  const line = rows.find((row) => row.kind === "turn");
+  expect(line?.kind === "turn" && partsText(line.commands ?? [])).toBe("2 commands · 1 failed");
 });
 
 it("draws a job the host lists that no call drew in the turn it started, beside a running call", () => {
@@ -978,11 +986,12 @@ it("draws a job the host lists that no call drew in the turn it started, beside 
       "job:u3:j3",
     ]);
   const shown = ledgerJobs(threadEntries(journal(true), models).entries, threadId, listed);
-  expect(timelineRows(shown, new Set()).find((row) => row.id === "job:j1")).toMatchObject({
-    kind: "job",
-    threadId,
-    jobId: "j1",
-    argv: ["reconcile"],
+  expect(
+    timelineRows(shown, new Set(), { jobs: listed }).find((row) => row.id === "cmd:j1"),
+  ).toMatchObject({
+    kind: "command",
+    place: "line",
+    entry: { kind: "job", threadId, jobId: "j1", argv: ["reconcile"] },
   });
 });
 
@@ -1062,7 +1071,7 @@ it("hands a listed job's row to its step once the step's result carries the job'
   });
   const rows = (journal: ThreadWireEvent[]) =>
     timelineRows(ledgerJobs(threadEntries(journal, models).entries, threadId, listed), new Set())
-      .filter((row) => row.kind === "job" || row.id === "s1")
+      .filter((row) => row.kind === "command" || row.id === "s1")
       .map(({ kind, id }) => `${kind}:${id}`);
   const opening = [
     created,
@@ -1070,8 +1079,8 @@ it("hands a listed job's row to its step once the step's result carries the job'
     event("u1", { type: "turn.started", messageId: "m1" }),
     started,
   ];
-  expect(rows(opening)).toEqual(["call:s1", "job:job:j1"]);
-  expect(rows([...opening, finished])).toEqual(["job:job:j1"]);
+  expect(rows(opening)).toEqual(["call:s1", "command:cmd:j1"]);
+  expect(rows([...opening, finished])).toEqual(["command:cmd:j1"]);
 });
 
 it("keys each job's row by its job, when two turns reuse a call id", () => {
@@ -1108,11 +1117,22 @@ it("keys each job's row by its job, when two turns reuse a call id", () => {
     ],
     models,
   );
-  const rows = timelineRows(entries, new Set()).filter(({ kind }) => kind === "job");
-  expect(rows.map(({ id }) => id)).toEqual(["job:j1", "job:j2"]);
+  const running = (jobId: string): JobSummary => ({
+    threadId,
+    jobId,
+    argv: ["reconcile"],
+    startedAt: 1,
+    elapsedMs: 1,
+    state: "running",
+  });
+  const rows = timelineRows(entries, new Set(), { jobs: [running("j1"), running("j2")] });
+  expect(rows.filter(({ kind }) => kind === "command").map(({ id }) => id)).toEqual([
+    "cmd:j1",
+    "cmd:j2",
+  ]);
 });
 
-it("draws a job's line last in the turn that started it, under what Copilot said", () => {
+it("draws the line of a command that outlasts its turn after the answer, above its footer", () => {
   const { entries } = threadEntries(
     [
       created,
@@ -1139,14 +1159,13 @@ it("draws a job's line last in the turn that started it, under what Copilot said
     ],
     models,
   );
-  expect(timelineRows(entries, new Set()).map(({ kind }) => kind)).toEqual([
-    "user",
-    "turn",
-    "answer",
-    "job",
-    "user",
-    "turn",
-  ]);
+  const listed: JobSummary[] = [
+    { threadId, jobId: "j1", argv: ["reconcile"], startedAt: 1, elapsedMs: 1, state: "running" },
+  ];
+  const rows = timelineRows(entries, new Set(), { jobs: listed });
+  expect(rows.map(({ kind }) => kind)).toEqual(["user", "turn", "answer", "user", "turn"]);
+  const answer = rows.find((row) => row.kind === "answer");
+  expect(answer?.kind === "answer" && answer.after?.map(({ id }) => id)).toEqual(["cmd:j1"]);
 });
 
 const landed = (branch: string, target: string) =>

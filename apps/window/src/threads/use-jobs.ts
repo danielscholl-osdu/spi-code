@@ -1,12 +1,12 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import type { JobSummary } from "@spi-code/contracts";
+import type { JobStream, JobSummary } from "@spi-code/contracts";
 import { useEffect } from "react";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { hasLog } from "../panels/thread/job-tab.js";
-import { jobKey, jobsStore, logKey } from "./jobs-store.js";
+import { type JobLog, jobKey, jobsStore, logKey, POLL_MS } from "./jobs-store.js";
 
 /** A thread's jobs as last listed, and whether the host that listed them is away. */
 export function useJobs(threadId: string): {
@@ -62,4 +62,19 @@ export function watchLine(element: HTMLElement, key: string): () => void {
     observer?.disconnect();
     say(false);
   };
+}
+
+/** Reads a stream to its end, then every two seconds while the job runs, and once more when it ended. */
+export function useStream(job: JobSummary, stream: JobStream): JobLog | undefined {
+  const { threadId, jobId, state } = job;
+  const log = useStore(jobsStore, (jobs) => jobs.logs[logKey(threadId, jobId, stream)]);
+  const reads = hasLog(job);
+  useEffect(() => {
+    if (!reads || log?.reading || log?.reason || log?.final) return;
+    const read = () => jobsStore.getState().readLog(threadId, jobId, stream, state === "ended");
+    if (!log || (!log.eof && !log.gone) || state === "ended") return read();
+    const timer = setTimeout(read, POLL_MS);
+    return () => clearTimeout(timer);
+  }, [threadId, jobId, stream, state, reads, log]);
+  return log;
 }

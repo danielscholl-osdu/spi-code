@@ -1911,9 +1911,10 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
     state: "running",
   };
   await list([running]);
-  const words = () => container.querySelector(".job-row .job-words")?.textContent;
+  const words = () =>
+    container.querySelector('.cmd-row[data-place="line"] .cmd-words')?.textContent;
   const block = () => all(".now-block button").map((button) => button.textContent);
-  expect(words()).toMatch(/^Running spi reconcile --all · /u);
+  expect(words()).toMatch(/^spi reconcile --all · Running · /u);
   expect(block()).toEqual(["Stop", "Log"]);
 
   host.addThread(
@@ -1935,7 +1936,7 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
   expect(container.querySelector('#app-sidebar [data-thread-row="jobs"]')?.textContent).toContain(
     "Running spi reconcile --all",
   );
-  expect(words()).toMatch(/^Running /u);
+  expect(words()).toMatch(/^spi reconcile --all · Running /u);
   expect(block()).toEqual(["Stop", "Log"]);
 
   const woken = reads().length;
@@ -1970,7 +1971,7 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
       exitCode: 0,
     },
   ]);
-  expect(words()).toMatch(/^Ran spi reconcile --all · .+ · 0s · exit 0$/u);
+  expect(words()).toMatch(/^spi reconcile --all · .+ · 0s · exit 0$/u);
   await act(async () =>
     host.reply("thread.job.log", "thread.job.log.result", {
       threadId: "jobs",
@@ -1981,7 +1982,8 @@ it("reads the thread's jobs again when a turn ends into a queued turn, and draws
       eof: true,
     }),
   );
-  expect(all(".job-row button").map((button) => button.textContent)).toEqual(["Log"]);
+  expect(all('.cmd-row[data-place="line"] button')).toHaveLength(1);
+  expect(container.querySelector(".cmd-line")?.getAttribute("aria-expanded")).toBe("false");
   expect(block()).toEqual([]);
 });
 
@@ -2236,8 +2238,8 @@ it("draws a draft's running job while Fusion revises and the draft's spi step ne
         host.reply("thread.jobs", "thread.jobs.result", { threadId, jobs: [job] }),
       );
     }
-    expect(container.querySelector(".job-row .job-words")?.textContent).toMatch(
-      /^Running spi status --json · /u,
+    expect(container.querySelector(".cmd-row .cmd-words")?.textContent).toBe(
+      "spi status --json · Running",
     );
     expect(all(".now-block button").map((el) => el.textContent)).toEqual(["Stop", "Log"]);
   } finally {

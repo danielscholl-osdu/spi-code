@@ -1,33 +1,19 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { type JobStream, type JobSummary, LOG_NOT_KEPT } from "@spi-code/contracts";
+import { type JobStream, type JobSummary, OUTPUT_NOT_KEPT } from "@spi-code/contracts";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "zustand";
 import { useNow } from "../../components/evidence/useNow.js";
 import { Icon } from "../../components/icons/Icon.js";
 import { elapsed } from "../../threads/entries.js";
-import { type JobLog, jobKey, jobsStore, logKey, POLL_MS } from "../../threads/jobs-store.js";
+import { jobKey, jobsStore } from "../../threads/jobs-store.js";
 import { CopyButton, Spinner } from "../../threads/parts.js";
+import { useStream } from "../../threads/use-jobs.js";
 import { clockOf, commandOf, MissingJob, useTabJob } from "./JobTab.js";
-import { hasLog, type LogBlock, type LogStanding, logBlocks, logStanding } from "./job-tab.js";
+import { type LogBlock, type LogStanding, logBlocks, logStanding } from "./job-tab.js";
 
 type Ended = Extract<JobSummary, { state: "ended" }>;
-
-/** Reads a stream to its end, then every two seconds while the job runs, and once more when it ended. */
-function useStream(job: JobSummary, stream: JobStream): JobLog | undefined {
-  const { threadId, jobId, state } = job;
-  const log = useStore(jobsStore, (jobs) => jobs.logs[logKey(threadId, jobId, stream)]);
-  const reads = hasLog(job);
-  useEffect(() => {
-    if (!reads || log?.reading || log?.reason || log?.final) return;
-    const read = () => jobsStore.getState().readLog(threadId, jobId, stream, state === "ended");
-    if (!log || (!log.eof && !log.gone) || state === "ended") return read();
-    const timer = setTimeout(read, POLL_MS);
-    return () => clearTimeout(timer);
-  }, [threadId, jobId, stream, state, reads, log]);
-  return log;
-}
 
 function EndedWords({ job }: { job: Ended }) {
   const { ending, outcome, exitCode, endedAt } = job;
@@ -170,7 +156,7 @@ function OpenLog({ job }: { job: JobSummary }) {
   const gone = both.filter(({ log }) => log?.gone);
   const missing = running
     ? `Log not available${gone.length === 1 ? ` for ${gone[0]?.label}` : ""}`
-    : LOG_NOT_KEPT;
+    : OUTPUT_NOT_KEPT;
   const quiet =
     standing === "not_available"
       ? `${missing}${running ? ". SPI Code keeps trying to read it." : ""}`
