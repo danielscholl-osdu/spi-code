@@ -432,15 +432,15 @@ describe("the fold", () => {
     expect(kinds(timelineRows(working, new Set(), facts))).toEqual([
       "user",
       "turn",
-      "run:1 3 commands · 1 running · 1 queued",
+      "cmds:1 3 commands · 1 running · 1 queued",
       "child:1",
       "child:2",
       "child:3",
     ]);
-    expect(kinds(timelineRows(working, new Set(["run:1"]), facts))).toEqual([
+    expect(kinds(timelineRows(working, new Set(["shut:cmds:1"]), facts))).toEqual([
       "user",
       "turn",
-      "run:1 3 commands · 1 running · 1 queued",
+      "cmds:1 3 commands · 1 running · 1 queued",
     ]);
   });
 
@@ -477,13 +477,56 @@ describe("the fold", () => {
     expect(turnOf(rows)?.commands).toBeUndefined();
   });
 
-  it("opens the group that holds an opened card along with the fold", () => {
-    const failing = [user(), turn("u1"), job("u1", "1"), job("u1", "2"), said("u1")];
-    const listed = [ended("1"), failed("2")];
-    const rows = timelineRows(failing, new Set(["cmd:2"]), { jobs: listed });
-    expect(kinds(rows)).toEqual(["user", "turn", "alone:2", "answer"]);
-    expect(turnOf(rows)?.opens).toEqual(["cmds:1"]);
-    expect(turnOf(rows)?.holds).toBeUndefined();
-    expect(turnOf(timelineRows(failing, new Set(["cmd:1"]), { jobs: listed }))?.holds).toBe(true);
+  it("keeps a card opened while the turn worked in view when the turn ends", () => {
+    const four = ["1", "2", "3", "4"].map((id) => job("u1", id));
+    const working = [user(), turn("u1", { state: "running" }), ...four];
+    const done = [user(), turn("u1"), ...four, said("u1")];
+    const listed = four.map(({ jobId }) => ended(jobId));
+    const card = new Set(["cmd:2"]);
+    const during = timelineRows(working, card, { jobs: listed });
+    expect(kinds(during)).toContain("child:2");
+    const after = timelineRows(done, card, { jobs: listed });
+    expect(turnOf(after)?.open).toBe(true);
+    expect(kinds(after)).toContain("child:2");
+    expect(after.find((row) => row.id === "cmd:2")).toMatchObject({ open: true });
+    // The operator's close still closes the group, and the fold.
+    expect(
+      kinds(timelineRows(done, new Set([...card, "shut:cmds:1"]), { jobs: listed })),
+    ).not.toContain("child:2");
+    expect(
+      turnOf(timelineRows(done, new Set([...card, "shut:turn:u1"]), { jobs: listed }))?.open,
+    ).toBe(false);
+  });
+
+  it("keeps a card opened while the turn worked in view behind the failures line", () => {
+    const four = ["1", "2", "3", "4"].map((id) => job("u1", id));
+    const done = [user(), turn("u1"), ...four, said("u1")];
+    const listed = four.map(({ jobId }) => failed(jobId));
+    const rows = timelineRows(done, new Set(["cmd:2"]), { jobs: listed });
+    expect(rows.find((row) => row.id === "fails:u1")).toMatchObject({ open: true });
+    expect(rows.find((row) => row.id === "cmd:2")).toMatchObject({ open: true, place: "child" });
+    const shut = timelineRows(done, new Set(["cmd:2", "shut:fails:u1"]), { jobs: listed });
+    expect(shut.find((row) => row.id === "cmd:2")).toBeUndefined();
+  });
+
+  it("keeps an opened card in view when the job list catches up after the turn ended", () => {
+    const four = ["1", "2", "3", "4"].map((id) => job("u1", id));
+    const done = [user(), turn("u1"), ...four, said("u1")];
+    const card = new Set(["cmd:2"]);
+    const stale = [ended("1"), running("2"), queued("3"), queued("4")];
+    const first = timelineRows(done, card, { jobs: stale });
+    const answer = first.find((row) => row.kind === "answer");
+    expect(answer?.kind === "answer" && answer.after?.map((row) => row.id)).toContain("cmd:2");
+    const caught = timelineRows(done, card, { jobs: four.map(({ jobId }) => ended(jobId)) });
+    expect(turnOf(caught)?.open).toBe(true);
+    expect(caught.find((row) => row.id === "cmd:2")).toMatchObject({ open: true, place: "child" });
+  });
+
+  it("keeps closed after the turn ends a group the operator closed while it worked", () => {
+    const four = ["1", "2", "3"].map((id) => job("u1", id));
+    const done = [user(), turn("u1"), ...four, said("u1")];
+    const listed = four.map(({ jobId }) => ended(jobId));
+    const rows = timelineRows(done, new Set(["turn:u1", "shut:cmds:1"]), { jobs: listed });
+    expect(rows.find((row) => row.id === "cmds:1")).toMatchObject({ open: false });
   });
 });

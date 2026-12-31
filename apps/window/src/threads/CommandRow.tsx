@@ -150,14 +150,20 @@ export function CommandRowView({
 }
 
 /** Commands next to each other on one line, or the failures that stand outside a folded turn. */
-export function CommandsLine({ row, toggle }: { row: CommandsRow; toggle(id: string): void }) {
+export function CommandsLine({
+  row,
+  toggle,
+}: {
+  row: CommandsRow;
+  toggle(row: CommandsRow): void;
+}) {
   return (
     <button
       type="button"
       className="thread-line cmd-line cmd-group"
       data-tone={row.tone}
       aria-expanded={row.open}
-      onClick={() => toggle(row.id)}
+      onClick={() => toggle(row)}
     >
       <span className="thread-slot cmd-icon" aria-hidden="true">
         <Icon name={row.tone ? "circleX" : "term"} size={13} stroke={row.tone ? 2 : 1.75} />

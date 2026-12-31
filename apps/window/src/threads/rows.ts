@@ -35,10 +35,6 @@ export type TurnRow = TurnMark & {
   commands?: readonly JobPart[];
   /** How its folded commands went, for the line's icon. */
   tone?: "error" | "warning";
-  /** Groups that hold an opened card, which open with the fold. */
-  opens?: readonly string[];
-  /** An opened card stands in its folded work. */
-  holds?: true;
 };
 export type AnswerRow = Omit<AssistantMessage, "kind"> & {
   kind: "answer";
@@ -211,6 +207,19 @@ const rowOf = (
   };
 };
 
+/** The id that records the operator closing a fold or group that would otherwise stand open. */
+export const shutId = (id: string) => `shut:${id}`;
+
+const cardOpen = (each: Command, toggled: ReadonlySet<string>) =>
+  toggled.has(commandId(each.entry.jobId));
+
+/**
+ * Whether a fold or group is open: the operator opened it, or it stands open (its turn works or it
+ * holds an opened card) and the operator has not closed it.
+ */
+const opensBy = (id: string, toggled: ReadonlySet<string>, stands: boolean) =>
+  toggled.has(id) || (stands && !toggled.has(shutId(id)));
+
 /** An opened group's rows under its line: the first ten and every one that needs the operator. */
 function childRows(
   id: string,
@@ -239,10 +248,8 @@ function runRows(
   const [first] = run;
   if (!first) return [];
   if (run.length === 1) return [rowOf(first, "alone", toggled)];
-  // While the turn works its groups stand open under their own id, so closing one then never
-  // decides how it draws once the turn has ended.
-  const id = `${live ? "run" : "cmds"}:${first.entry.jobId}`;
-  const open = live !== toggled.has(id);
+  const id = `cmds:${first.entry.jobId}`;
+  const open = opensBy(id, toggled, live || run.some((each) => cardOpen(each, toggled)));
   const line: CommandsRow = { kind: "commands", id, parts: groupParts(run), open };
   return [
     line,
@@ -285,11 +292,12 @@ export function timelineRows(
     const work =
       folded.length > 0 ||
       group.some((item, at) => isWork(item) || (item.kind === "assistant" && noted(group, at)));
-    const open = live || stands !== toggled.has(entry.id);
+    const opened = (each: Command) => cardOpen(each, toggled);
+    const holdsCard = folded.some((each) => opened(each) && !standsOut(each.state, each.recovered));
+    const open = live || opensBy(entry.id, toggled, stands || holdsCard);
     const outside = folded.filter(({ state, recovered }) => standsOut(state, recovered));
     const failures = outside.filter(({ state }) => isFailed(state));
     const collapsed = failures.length > FAILURES_SHOWN;
-    const opened = (each: Command) => toggled.has(commandId(each.entry.jobId));
     const line: TurnRow = {
       ...entry,
       open,
@@ -297,21 +305,13 @@ export function timelineRows(
       ...(folded.length && !live ? { commands: foldParts(folded) } : {}),
       ...(live ? {} : withTone(turnTone(folded))),
     };
-    const holdsCard = folded.some((each) => opened(each) && !standsOut(each.state, each.recovered));
-    if (holdsCard) line.holds = true;
     const notices = group.filter((item) => item.kind === "notice" && item.id.startsWith("copy:"));
     rows.push(...(notices as Notice[]), line);
     const answers = group.filter((item, at) => item.kind === "assistant" && !noted(group, at));
     const after: (CommandRow | JobEntry)[] = [];
-    const opens: string[] = [];
     let answer: AnswerRow | undefined;
     let run: Command[] = [];
     const flush = () => {
-      const [first] = run;
-      if (first && run.length > 1 && run.some(opened)) {
-        const id = `cmds:${first.entry.jobId}`;
-        if (!toggled.has(id)) opens.push(id);
-      }
       if (open) rows.push(...runRows(run, toggled, live));
       run = [];
     };
@@ -332,7 +332,7 @@ export function timelineRows(
         if (!collapsed) rows.push(rowOf(each, "alone", toggled));
         else if (isFailed(each.state) && each === failures[0]) {
           const id = `fails:${turnId}`;
-          const shown = toggled.has(id);
+          const shown = opensBy(id, toggled, failures.some(opened));
           const words = `${failures.length} failed commands`;
           rows.push({
             kind: "commands",
@@ -368,7 +368,6 @@ export function timelineRows(
       } else rows.push(item);
     }
     flush();
-    if (opens.length) line.opens = opens;
     if (answer && after.length) answer.after = after;
     else rows.push(...after);
     index = end;

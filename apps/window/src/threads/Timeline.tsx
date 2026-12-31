@@ -30,6 +30,7 @@ import { CopyButton, RequestPill, Spinner } from "./parts.js";
 import {
   type AnswerRow,
   type JobFacts,
+  shutId,
   type TimelineRow,
   type TurnRow,
   timelineRows,
@@ -567,31 +568,17 @@ export function Timeline({
   );
   const facts = useJobFacts(entries);
   const rows = useMemo(() => timelineRows(entries, toggled, facts), [entries, toggled, facts]);
-  /** Opening a turn opens the groups that hold an opened card, so the card stays in view. */
-  const toggleTurn = useCallback(
-    (row: TurnRow) =>
+  /** A fold or group may stand open by itself, so closing one is kept as well as opening it. */
+  const toggleOpen = useCallback(
+    ({ id, open }: { id: string; open: boolean }) =>
       setToggled((current) => {
         const next = new Set(current);
-        if (!next.delete(row.id)) next.add(row.id);
-        if (!row.open) for (const id of row.opens ?? []) next.add(id);
+        next.delete(open ? id : shutId(id));
+        next.add(open ? shutId(id) : id);
         return next;
       }),
     [],
   );
-  // A card opened while its turn worked stays open when the turn ends, so the fold does too.
-  const working = useMemo(
-    () => rows.flatMap((row) => (row.kind === "turn" && row.state === "running" ? row.id : [])),
-    [rows],
-  );
-  const [worked, setWorked] = useState<readonly string[]>(working);
-  if (worked.join() !== working.join()) {
-    setWorked(working);
-    const kept = rows.filter(
-      (row): row is TurnRow =>
-        row.kind === "turn" && worked.includes(row.id) && !row.open && !!row.holds,
-    );
-    if (kept.length) setToggled((current) => new Set([...current, ...kept.map(({ id }) => id)]));
-  }
   const lastAnswer = rows.filter((row) => row.kind === "answer").at(-1)?.id;
   const draw = (row: TimelineRow) => {
     switch (row.kind) {
@@ -601,7 +588,7 @@ export function Timeline({
         return row.state === "running" || row.pausedAt !== undefined ? (
           <LiveLine row={row} />
         ) : (
-          <FoldLine row={row} toggle={toggleTurn} />
+          <FoldLine row={row} toggle={toggleOpen} />
         );
       case "note":
         return (
@@ -618,7 +605,7 @@ export function Timeline({
           <CommandRowView row={row} working={running} toggle={toggle} onJobTab={actions.onJobTab} />
         );
       case "commands":
-        return <CommandsLine row={row} toggle={toggle} />;
+        return <CommandsLine row={row} toggle={toggleOpen} />;
       case "more":
         return <MoreLine row={row} toggle={toggle} />;
       case "agent":
