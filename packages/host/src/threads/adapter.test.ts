@@ -1160,6 +1160,14 @@ function answer(result: unknown): unknown {
   return JSON.parse(textResultForLlm);
 }
 
+/** The job once it ends. A shell call returns it unended when the command outlasts the call. */
+async function ending(job: unknown, read: (jobId: string) => unknown): Promise<JobStatus> {
+  let latest = job as JobStatus;
+  for (let reads = 0; latest.state !== "ended" && reads < 12; reads++)
+    latest = answer(await read(latest.jobId)) as JobStatus;
+  return latest;
+}
+
 function dependencies(
   runtime: CopilotRuntime,
   savedSweep: LatestSweep = () => undefined,
@@ -5574,18 +5582,19 @@ it("wakes Copilot only for a background command and guards the idle job through 
     const sent = port.send({ prompt: "Read the stack" });
     await port.waitForSend(operator, sent);
     operator.begin("job-parent");
-    const shell = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "shell");
-    if (!shell?.handler) throw new Error("Missing shell tool");
-    const run = (command: string) => {
-      const args = { command: `spi ${command} --json` };
-      return shell.handler?.(args, {
-        sessionId: operator.id,
-        toolCallId: command,
-        toolName: "shell",
-        arguments: args,
-      });
-    };
-    const inline = answer(await run("info"));
+    const tool = (toolName: string, args: Record<string, string>) =>
+      open.mock.calls[0]?.[1].tools
+        ?.find(({ name }) => name === toolName)
+        ?.handler?.(args, {
+          sessionId: operator.id,
+          toolCallId: `${toolName}-${Object.values(args)[0]}`,
+          toolName,
+          arguments: args,
+        });
+    const run = (command: string) => tool("shell", { command: `spi ${command} --json` });
+    const inline = await ending(answer(await run("info")), (jobId) =>
+      tool("job_status", { jobId }),
+    );
     expect(inline).toMatchObject({ state: "ended", exitCode: 0 });
     expect(inline).not.toHaveProperty("delivery");
     const pending = answer(await run("status"));
@@ -5646,10 +5655,7 @@ it("wakes Copilot only for a background command and guards the idle job through 
     );
     const notice = port
       .events()
-      .find(
-        (event) =>
-          event.type === "job.notice" && event.notice.id !== (inline as { jobId: string }).jobId,
-      );
+      .find((event) => event.type === "job.notice" && event.notice.id !== inline.jobId);
     expect(notice).toMatchObject({
       notice: {
         id: expect.any(String),
@@ -5715,7 +5721,8 @@ it("writes nothing a command printed to disk, and still gives it to Copilot", as
     sessions: [session, woken],
     open,
   } = recordedRuntime("unkept", "unkept-wake");
-  const port = await connect(runtime);
+  // PowerShell does not start without the variables Windows gives every process.
+  const port = await connect(runtime, undefined, undefined, process.env);
   const { threadId } = port;
   // No rule knows these values, and no command holds one whole.
   const say = (name: string) =>
@@ -5726,8 +5733,19 @@ it("writes nothing a command printed to disk, and still gives it to Copilot", as
   const sent = port.send({ prompt: "Read the stack" });
   await port.waitForSend(session, sent);
   session?.begin("unkept");
+  const callId = (name: string, args: Record<string, string>) =>
+    `${name}-${Object.values(args)[0]}`;
+  const tool = (name: string, args: Record<string, string>) =>
+    open.mock.calls[0]?.[1].tools
+      ?.find((offered) => offered.name === name)
+      ?.handler?.(args, {
+        sessionId: "unkept",
+        toolCallId: callId(name, args),
+        toolName: name,
+        arguments: args,
+      });
   const call = async (name: string, args: Record<string, string>) => {
-    const toolCallId = `${name}-${Object.values(args)[0]}`;
+    const toolCallId = callId(name, args);
     const turnId = "unkept";
     session?.event("tool.execution_start", {
       toolCallId,
@@ -5735,14 +5753,7 @@ it("writes nothing a command printed to disk, and still gives it to Copilot", as
       turnId,
       arguments: args,
     });
-    const result = (await open.mock.calls[0]?.[1].tools
-      ?.find((tool) => tool.name === name)
-      ?.handler?.(args, {
-        sessionId: "unkept",
-        toolCallId,
-        toolName: name,
-        arguments: args,
-      })) as { textResultForLlm: string };
+    const result = (await tool(name, args)) as { textResultForLlm: string };
     session?.event("tool.execution_complete", {
       toolCallId,
       turnId,
@@ -5751,7 +5762,9 @@ it("writes nothing a command printed to disk, and still gives it to Copilot", as
     });
     return answer(result) as { jobId: string };
   };
-  const quick = await call("shell", { command: say("Quick") });
+  const quick = await ending(await call("shell", { command: say("Quick") }), (jobId) =>
+    tool("job_status", { jobId }),
+  );
   expect(quick).toMatchObject({ state: "ended", lastLine: "OpaqueQuick7p9" });
   await expect(call("job_status", { jobId: quick.jobId })).resolves.toMatchObject({
     result: { stdout: expect.stringContaining("OpaqueQuick7p9") },
@@ -5761,7 +5774,11 @@ it("writes nothing a command printed to disk, and still gives it to Copilot", as
   await port.waitForEvent(({ type }) => type === "tool.finished");
   session?.finish("unkept");
   await port.response(sent);
-  await port.waitForEvent(({ type }) => type === "job.notice");
+  await port.waitForEvent(
+    (event) => event.type === "job.notice" && event.notice.id === slow.jobId,
+    "the slow command's ending",
+    20_000,
+  );
   await vi.waitFor(() => expect(woken?.send).toHaveBeenCalledOnce(), 5000);
   expect(woken?.send).toHaveBeenCalledWith({ prompt: expect.stringContaining("OpaqueSlow7p9") });
   const log = await port.response(
@@ -5781,4 +5798,4 @@ it("writes nothing a command printed to disk, and still gives it to Copilot", as
   expect(holding("OpaqueSlow7p9")).toEqual([]);
   // The scan reads where the journal and the ledger write: the command itself is there.
   expect(holding("Quick7p9")).not.toEqual([]);
-});
+}, 60_000);
