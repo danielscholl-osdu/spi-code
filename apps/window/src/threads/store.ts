@@ -825,7 +825,7 @@ export function createThreadStore(post: (message: Message) => void = postToHost)
             set(({ failures }) => ({
               failures: {
                 ...failures,
-                [threadId]: `Supervised did not change. ${failed(reply) ?? "The host gave no result."}`,
+                [threadId]: `Access did not change. ${failed(reply) ?? "The host gave no result."}`,
               },
             }));
           list();

@@ -377,7 +377,7 @@ it("drafts one chip the host packed, scoped to the row's fork, and sends nothing
   expect(host.sent("thread.chip").map(({ payload }) => payload)).toEqual([{ id: PACKED.id }]);
   expect(host.sent("thread.start")).toEqual([]);
   expect(host.sent("thread.send")).toEqual([]);
-  expect(buttonNamed("What do you want to do in indexer, change")).toBeDefined();
+  expect(buttonNamed("Work in indexer, change")).toBeDefined();
   const chips = all(".thread-chip > button[aria-expanded]");
   expect(chips.map((chip) => chip.textContent)).toEqual([`${halted.title} · trimmed`]);
   await click(chips[0] as HTMLElement);
@@ -424,7 +424,7 @@ async function filterPicker(text: string) {
     field.dispatchEvent(new Event("input", { bubbles: true }));
   });
 }
-const heading = () => container.querySelector(".thread-draft-heading")?.textContent;
+const draftScope = () => container.querySelector(".thread-scope")?.textContent;
 const services = [
   "partition",
   "entitlements",
@@ -472,7 +472,7 @@ it("opens the scope picker over the page from ⌘N and the compose icon, in side
   await pickerKey("Enter");
   expect(picker()).toBeNull();
   expect(window.location.hash).toBe("#thread/new");
-  expect(heading()).toBe("What do you want to do in indexer-queue ▾");
+  expect(draftScope()).toBe("indexer-queue");
   expect(document.activeElement).toBe(container.querySelector("textarea"));
   expect(container.textContent).not.toMatch(/Lands in|Asking/u);
   expect(document.body.textContent).not.toMatch(/\bclone\b/i);
@@ -499,8 +499,8 @@ it("starts an All services thread from the picker's first row, a Program thread 
   await pickerKey("ArrowUp");
   await pickerKey("Enter");
   expect(window.location.hash).toBe("#thread/new");
-  expect(heading()).toBe("What do you want to do in All services ▾");
-  expect(buttonNamed("What do you want to do in All services, change")).not.toBeNull();
+  expect(draftScope()).toBe("All services");
+  expect(buttonNamed("Work in All services, change")).not.toBeNull();
   await type("Which template PRs still need my approval?");
   await click(buttonNamed("Send"));
   expect(host.sent("thread.start").map(({ payload }) => payload)).toEqual([
@@ -533,7 +533,7 @@ it("starts from a service's Ask, and ⌘N in the draft moves its scope and keeps
   expect(ask.getAttribute("title")).toBe("New thread in partition");
   await click(ask);
   expect(window.location.hash).toBe("#thread/new");
-  expect(heading()).toBe("What do you want to do in partition ▾");
+  expect(draftScope()).toBe("partition");
   expect(container.querySelector(".thread-crumb")?.textContent).toBe("partition");
   expect(document.activeElement).toBe(container.querySelector("textarea"));
   await type("Why did the last sync stop?");
@@ -544,15 +544,15 @@ it("starts from a service's Ask, and ⌘N in the draft moves its scope and keeps
   expect(current?.getAttribute("aria-current")).toBe("true");
   await pickerKey("ArrowDown");
   await pickerKey("Enter");
-  expect(heading()).toBe("What do you want to do in entitlements ▾");
+  expect(draftScope()).toBe("entitlements");
   expect(container.querySelector("textarea")?.value).toBe("Why did the last sync stop?");
   await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
   expect(document.activeElement).toBe(container.querySelector("textarea"));
 
-  await click(buttonNamed("What do you want to do in entitlements, change"));
+  await click(buttonNamed("Work in entitlements, change"));
   expect(scopeOf(picker()?.querySelector("[data-highlighted]"))).toBe("entitlements");
   await pickerKey("Escape");
-  expect(heading()).toBe("What do you want to do in entitlements ▾");
+  expect(draftScope()).toBe("entitlements");
   expect(container.querySelector("textarea")?.value).toBe("Why did the last sync stop?");
 });
 
@@ -566,7 +566,7 @@ it("keeps the current scope in view when the picker's list scrolls", async () =>
     window.location.hash = "#service/crs-conversion";
     await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
     await click(buttonNamed("New thread in crs-conversion"));
-    await click(buttonNamed("What do you want to do in crs-conversion, change"));
+    await click(buttonNamed("Work in crs-conversion, change"));
     expect(seen.at(-1)).toBe("crs-conversion");
   } finally {
     Element.prototype.scrollIntoView = scroll;
@@ -2890,21 +2890,6 @@ describe("a box that took words back", () => {
       expect(box()).toBe("Why? ");
       expect(chipLabels()).toHaveLength(1);
     });
-
-    it("keeps the words when a page is attached from the menu", async () => {
-      await attach("Today");
-      await revisit("#thread/new");
-      expect(box()).toBe("Why?");
-    });
-
-    it("keeps a picked suggestion", async () => {
-      const suggestion = all('[aria-label="Suggestions"] button')[0] as HTMLElement;
-      const words = `${suggestion.textContent}\nWhy?`;
-      await click(suggestion);
-      expect(box()).toBe(words);
-      await revisit("#thread/new");
-      expect(box()).toBe(words);
-    });
   });
 });
 
@@ -3085,7 +3070,7 @@ describe("a start held until the host port arrives", () => {
     await newKey();
     await filterPicker("legal");
     await pickerKey("Enter");
-    expect(heading()).toContain("legal");
+    expect(draftScope()).toBe("legal");
     expect(box()).toBe("");
     await act(async () => host.hello());
     expect(host.sent("thread.start").map(({ payload }) => payload)).toMatchObject([
@@ -3123,7 +3108,7 @@ describe("a start held until the host port arrives", () => {
         await answer(how);
         expect(document.activeElement).toBe(picker()?.querySelector("input"));
         await pickerKey("Enter");
-        expect(heading()).toContain(scope);
+        expect(draftScope()).toBe(scope);
         expect(box()).toBe(every);
       },
     );
@@ -3135,7 +3120,7 @@ describe("a start held until the host port arrives", () => {
         await filterPicker(scope);
         await answer("starts");
         await pickerKey("Enter");
-        expect(heading()).toContain(scope);
+        expect(draftScope()).toBe(scope);
         expect(box()).toBe("");
         await go("#thread/t1");
         expect(box()).toBe("Also the lag.");
@@ -3300,7 +3285,7 @@ describe("a start held until the host port arrives", () => {
         await press({ key: "l", ctrlKey: true });
         await pickerKey("Enter");
         for (const _ of ["picked", "again"]) {
-          expect(heading()).toContain("legal");
+          expect(draftScope()).toBe("legal");
           expect(box()).toBe(every);
           expect(notice()).toBe("Host request failed");
           await go("#today/forks");
@@ -3520,7 +3505,7 @@ it("offers Ask about this on a service Overview fork row, scoped to that fork", 
 
   await click(ask as HTMLElement);
   expect(host.sent("thread.chip").map(({ payload }) => payload)).toEqual([{ id: row }]);
-  expect(buttonNamed("What do you want to do in search, change")).toBeDefined();
+  expect(buttonNamed("Work in search, change")).toBeDefined();
 });
 
 it("refuses a send whose preview went stale, keeps the words and shows the fresh preview", async () => {
@@ -3587,18 +3572,15 @@ it("recognizes a request URL as owned on an opened Today or place row", async ()
   expect(window.location.hash).toBe("#thread/request-thread");
 });
 
-const pages = () =>
-  all(".thread-menu li:not(.thread-supervised) button").map(({ textContent }) => textContent);
+const places = () => all(".thread-menu button").map(({ textContent }) => textContent);
 async function attach(label: string) {
-  await click(buttonNamed("Add context"));
-  const row = all(".thread-menu li:not(.thread-supervised) button").find(({ textContent }) =>
-    textContent?.startsWith(label),
-  );
+  await type("@");
+  const row = all(".thread-menu button").find(({ textContent }) => textContent?.startsWith(label));
   if (!row) throw new Error(`No ${label} to attach`);
   await click(row);
 }
 
-it("offers up to three of the scope's rows that need the operator and no thread has, then the pages, as context", async () => {
+it("offers up to three of the scope's rows that need the operator and no thread has, then the places and the other services, as context", async () => {
   const body = watchStore.getState().snapshot?.body;
   if (!body) throw new Error("No snapshot");
   const lines = body.briefing.lines ?? [];
@@ -3619,18 +3601,20 @@ it("offers up to three of the scope's rows that need the operator and no thread 
   window.location.hash = "#service/entitlements";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
   await click(buttonNamed("New thread in entitlements"));
-  await click(buttonNamed("Add context"));
-  expect(pages().slice(0, 5)).toEqual([
+  await type("@");
+  expect(places().slice(0, 10)).toEqual([
     "Sync has a merge conflictNeeds you",
     "Release PR #89 fails 📊 Code CoverageNeeds you",
     "Template 7d269b5 not synced yetNeeds you",
-    "entitlementsPage",
-    "TodayPage",
+    "Today",
+    "Upstream",
+    "Template",
+    "Stack",
+    "Releases",
+    "Security",
+    "partition",
   ]);
-  expect(all('[aria-label="Suggestions"] button').map((row) => row.textContent)).toContain(
-    'Look at "Sync has a merge conflict" and tell me what to do',
-  );
-  await click(buttonNamed("Add context"));
+  expect(places()).not.toContain("entitlements");
 
   const first = "conflict:entitlements:121";
   host.chips.set(first, { ...PACKED, id: first, trimmed: false });
@@ -3647,8 +3631,8 @@ it("offers up to three of the scope's rows that need the operator and no thread 
   window.location.hash = "#service/entitlements";
   await act(async () => window.dispatchEvent(new HashChangeEvent("hashchange")));
   await click(buttonNamed("New thread in entitlements"));
-  await click(buttonNamed("Add context"));
-  expect(pages()[0]).toBe("Release PR #89 fails 📊 Code CoverageNeeds you");
+  await type("@");
+  expect(places()[0]).toBe("Release PR #89 fails 📊 Code CoverageNeeds you");
 });
 
 it("closes a chip's preview with its chip, and keeps it closed when the chip comes back", async () => {
@@ -3750,13 +3734,13 @@ it("opens a draft holding a sentence asked in Find, in the page's scope, and sen
   await askFind("Which forks have not adopted the last template change?");
   expect(find()).toBeNull();
   expect(window.location.hash).toBe("#thread/new");
-  expect(heading()).toBe("What do you want to do in Template ▾");
+  expect(draftScope()).toBe("Template");
   expect(container.querySelector("textarea")?.value).toBe(
     "Which forks have not adopted the last template change?",
   );
 
   await askFind("And which of them have a release PR open?");
-  expect(heading()).toBe("What do you want to do in All services ▾");
+  expect(draftScope()).toBe("All services");
   expect(container.querySelector("textarea")?.value).toBe(
     "And which of them have a release PR open?",
   );
@@ -3770,7 +3754,7 @@ it.each([
 ])("starts a thread from %s without asking where its work lands", async (hash, label, scope) => {
   await go(hash);
   await click(buttonNamed(`New thread in ${label}`));
-  expect(heading()).toBe(`What do you want to do in ${label} ▾`);
+  expect(draftScope()).toBe(label);
   const composer = container.querySelector(".thread-composer");
   expect(composer?.textContent).not.toMatch(/Lands in|Asking|Fork · main/u);
   await type("Bump the base image.");
@@ -3849,32 +3833,42 @@ it.each<[string, ThreadSummary["thread"]["landsIn"], string | undefined]>([
   },
 );
 
-const supervised = () => {
-  const row = container.querySelector<HTMLElement>(".thread-supervised button");
-  return row && [row.getAttribute("aria-pressed"), row.querySelector("small")?.textContent];
+const accessChip = () => buttonNamed(/^Access: /);
+const levels = () =>
+  [...document.querySelectorAll<HTMLElement>('.access-menu [role="menuitemradio"]')].map(
+    (level) => [level.getAttribute("aria-label"), level.getAttribute("aria-checked")],
+  );
+const level = (label: string) => {
+  const found = document.querySelector<HTMLElement>(
+    `.access-menu [role="menuitemradio"][aria-label="${label}"]`,
+  );
+  if (!found) throw new Error(`No ${label}`);
+  return found;
 };
-const OFF = ["false", "Off · edits on the branch don't ask"];
-const ON = ["true", "On · Copilot asks before each edit"];
+const says = () => document.querySelector(".access-menu-says")?.textContent;
 
-it("turns Supervised on for a draft from the + menu, and starts the thread with it", async () => {
+it("chooses Supervised for a draft, keeps it when the scope moves, and starts the thread with it", async () => {
   await go("#service/partition");
   await click(buttonNamed("New thread in partition"));
-  expect(container.querySelector(".thread-composer")?.textContent).not.toMatch(
-    /Supervised|Auto-accept/,
-  );
-  await click(buttonNamed("Add context"));
-  expect(supervised()).toEqual(OFF);
-  await click(buttonNamed(/^Supervised/));
-  expect(supervised()).toBeNull();
-  await click(buttonNamed("Add context"));
-  expect(supervised()).toEqual(ON);
-  await click(buttonNamed("Add context"));
+  expect(accessChip().textContent).toBe("Full access");
+  await click(accessChip());
+  expect(levels()).toEqual([
+    ["Supervised", "false"],
+    ["Full access", "true"],
+  ]);
+  await click(level("Supervised"));
+  expect(accessChip().textContent).toBe("Supervised");
+  await act(async () => threadStore.getState().setDraftScope("legal"));
+  expect(accessChip().textContent).toBe("Supervised");
   await type("Fix it");
   await click(buttonNamed("Send"));
-  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({ accessMode: "supervised" });
+  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
+    scope: "legal",
+    accessMode: "supervised",
+  });
 });
 
-it("starts a thread with no choice of its own when Supervised was left alone", async () => {
+it("starts a thread with no choice of its own when access was left alone", async () => {
   await go("#service/partition");
   await click(buttonNamed("New thread in partition"));
   await type("Fix it");
@@ -3882,106 +3876,84 @@ it("starts a thread with no choice of its own when Supervised was left alone", a
   expect(host.sent("thread.start").at(-1)?.payload).not.toHaveProperty("accessMode");
 });
 
-it("turns Supervised on and off in a thread from the keyboard, and says when the host did not take it", async () => {
+it("changes a thread's access, sends nothing for the level it has, and says when the host did not take it", async () => {
   host.addThread("t1", { scope: "partition", title: "Why is it red?" }, "Open");
   await act(async () => host.relist());
   await go("#thread/t1");
-  const toggle = async () => {
-    await click(buttonNamed("Add context"));
-    await press("ArrowUp");
-    await press("Enter");
+  const choose = async (label: string) => {
+    await click(accessChip());
+    await click(level(label));
   };
-  await toggle();
+  await choose("Full access");
+  expect(host.sent("thread.access")).toEqual([]);
+  await choose("Supervised");
   expect(host.sent("thread.access").map(({ payload }) => payload)).toEqual([
     { threadId: "t1", accessMode: "supervised" },
   ]);
-  expect(host.sent("thread.send")).toEqual([]);
-  await click(buttonNamed("Add context"));
-  expect(supervised()).toEqual(ON);
-  await click(buttonNamed("Add context"));
-  await toggle();
+  expect(accessChip().textContent).toBe("Supervised");
+  await choose("Full access");
   expect(host.sent("thread.access").at(-1)?.payload).toEqual({
     threadId: "t1",
     accessMode: "auto-accept-edits",
   });
 
   host.silent.add("thread.access");
-  await toggle();
+  await choose("Supervised");
   await act(async () => host.fail(host.sent("thread.access").at(-1)?.id ?? ""));
-  expect(notice()).toBe("Supervised did not change. Host request failed");
-  await click(buttonNamed("Add context"));
-  expect(supervised()).toEqual(OFF);
+  expect(notice()).toBe("Access did not change. Host request failed");
+  expect(accessChip().textContent).toBe("Full access");
 });
 
-async function press(key: string) {
+async function press(key: string, on: Element | null = container.querySelector("textarea")) {
   const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
   await act(async () => {
-    container.querySelector("textarea")?.dispatchEvent(event);
+    on?.dispatchEvent(event);
   });
   return event;
 }
 
-it("moves focus and changes nothing on Tab in the + menu, on a page or on Supervised", async () => {
-  host.addThread(
-    "t1",
-    { scope: "partition", title: "Why is it red?", accessMode: "supervised" },
-    "Open",
-  );
+it("walks the access levels from the keyboard, and Escape closes the menu without stopping the turn", async () => {
+  host.addThread("t1", { scope: "partition", title: "Why is it red?" }, "Working");
   await act(async () => host.relist());
   await go("#thread/t1");
-  await click(buttonNamed("Add context"));
-  expect((await press("Tab")).defaultPrevented).toBe(false);
-  await press("ArrowUp");
-  expect(container.querySelector(".thread-supervised [data-on]")).not.toBeNull();
-  expect((await press("Tab")).defaultPrevented).toBe(false);
-  expect(supervised()).toEqual(ON);
+  const base = { threadId: "t1", at: 1 };
+  await act(async () =>
+    host.events("t1", [
+      { ...base, sequence: 1, type: "thread.created", thread: { scope: "partition" } },
+      { ...base, sequence: 2, type: "message.sent", messageId: "m1", message: { prompt: "Why?" } },
+      { ...base, sequence: 3, type: "turn.started", turnId: "u1", messageId: "m1" },
+    ]),
+  );
+  expect(buttonNamed("Stop")).toBeDefined();
+  accessChip().focus();
+  await click(accessChip());
+  await vi.waitFor(() => expect(document.activeElement).toBe(level("Supervised")));
+  expect(says()).toMatch(/^Supervised/);
+  await press("ArrowRight", document.activeElement);
+  await vi.waitFor(() => expect(document.activeElement).toBe(level("Full access")));
+  expect(says()).toMatch(/^Full access/);
+  await press("Escape", document.activeElement);
+  await vi.waitFor(() => expect(levels()).toEqual([]));
+  expect(host.sent("thread.stop")).toEqual([]);
   expect(host.sent("thread.access")).toEqual([]);
-  expect(host.sent("thread.chip")).toEqual([]);
-  expect(chipLabels()).toEqual([]);
-
-  const row = container.querySelector<HTMLElement>(".thread-supervised button");
-  row?.focus();
-  await act(async () => {
-    row?.dispatchEvent(
-      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
-    );
-  });
-  expect(supervised()).toBeNull();
-  expect(document.activeElement).toBe(container.querySelector("textarea"));
 });
 
-it.each(["@", "@tod", "@zzzz", "text"])(
-  "offers Supervised and every page from + after typing %s, and keeps the words",
-  async (words) => {
-    await go("#service/partition");
-    await click(buttonNamed("New thread in partition"));
-    await click(buttonNamed("Add context"));
-    const every = pages();
-    await click(buttonNamed("Add context"));
-    await type(words);
-    await click(buttonNamed("Add context"));
-    expect(buttonNamed("Add context").getAttribute("aria-expanded")).toBe("true");
-    expect(supervised()).toEqual(OFF);
-    expect(pages()).toEqual(every);
-    await click(buttonNamed("Add context"));
-    expect(container.querySelector(".thread-menu")).toBeNull();
-    expect(container.querySelector("textarea")?.value).toBe(words);
-  },
-);
-
-it("keeps the open + menu whole when the caret moves into an @mention", async () => {
+it("offers both access levels in All services, where only commands ask", async () => {
   await go("#service/partition");
   await click(buttonNamed("New thread in partition"));
-  await type("@tod then stop");
-  await click(buttonNamed("Add context"));
-  const every = pages();
-  const area = container.querySelector("textarea");
-  await act(async () => {
-    area?.setSelectionRange(4, 4);
-    area?.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowLeft", bubbles: true }));
+  await act(async () => threadStore.getState().setDraftScope("program"));
+  await click(accessChip());
+  const described = level("Full access").getAttribute("aria-describedby") ?? "";
+  expect(document.getElementById(described)?.textContent).toBe(
+    "Copilot runs commands without asking.",
+  );
+  await click(level("Supervised"));
+  await type("Which clusters are up?");
+  await click(buttonNamed("Send"));
+  expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
+    scope: "program",
+    accessMode: "supervised",
   });
-  expect(pages()).toEqual(every);
-  expect(supervised()).toEqual(OFF);
 });
 
 it("still completes a place with Tab from an @mention", async () => {
@@ -3991,15 +3963,6 @@ it("still completes a place with Tab from an @mention", async () => {
   expect((await press("Tab")).defaultPrevented).toBe(true);
   expect(host.sent("thread.chip")).toHaveLength(1);
   expect(container.querySelector("textarea")?.value).toBe("");
-});
-
-it("offers no Supervised in an All services draft, which never has a branch", async () => {
-  await go("#service/partition");
-  await click(buttonNamed("New thread in partition"));
-  await act(async () => threadStore.getState().setDraftScope("program"));
-  await click(buttonNamed("Add context"));
-  expect(pages().length).toBeGreaterThan(0);
-  expect(supervised()).toBeNull();
 });
 
 it("continues a program answer in a scope it names, carrying the finding and its parent", async () => {
@@ -4039,7 +4002,7 @@ it("continues a program answer in a scope it names, carrying the finding and its
   ]);
 
   await click(all(".thread-continue button")[0] as HTMLElement);
-  expect(heading()).toBe("What do you want to do in legal ▾");
+  expect(draftScope()).toBe("legal");
   expect(container.querySelector(".thread-chips")?.textContent).toContain("Finding · Forks on 8.4");
   await type("Bump it here.");
   await click(buttonNamed("Send"));
@@ -4159,7 +4122,7 @@ it("starts from an exact opened Upstream row and carries it from Find in Program
   });
   expect(threadStore.getState().target).toEqual(target);
   await askFind("What is open upstream for storage?");
-  expect(heading()).toBe("What do you want to do in All services ▾");
+  expect(draftScope()).toBe("All services");
   expect(threadStore.getState().draft).toMatchObject({
     scope: "program",
     subject: { id: openFork },

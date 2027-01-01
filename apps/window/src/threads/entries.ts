@@ -17,10 +17,11 @@ import {
   type ThreadWireEvent,
   threadRequestName,
 } from "@spi-code/contracts";
+import { accessLevel } from "./access.js";
 import { cardStateWords, threadCards } from "./cards.js";
 import { startedJob } from "./jobs.js";
 import { effortWords, FUSION_NAME, modelName } from "./models.js";
-import { PLACE_SCOPES, scopeLabel } from "./scopes.js";
+import { PLACE_SCOPES, PROGRAM, scopeLabel } from "./scopes.js";
 import type {
   AgentEntry,
   Approval,
@@ -366,18 +367,17 @@ export function threadEntries(
       case "thread.pushed":
         put(pushReceipt(event));
         break;
-      case "thread.access-changed":
+      case "thread.access-changed": {
+        const level = accessLevel(scope ?? PROGRAM, event.accessMode);
         put({
           kind: "receipt",
           id: `access:${event.sequence}`,
           tone: "quiet",
-          text:
-            event.accessMode === "supervised"
-              ? "You turned Supervised on. Copilot asks before each edit."
-              : "You turned Supervised off. Edits on the branch don't ask.",
+          text: `You chose ${level.label}. ${level.says}`,
           at: event.at,
         });
         break;
+      }
       case "thread.discarded":
         branch = undefined;
         put({

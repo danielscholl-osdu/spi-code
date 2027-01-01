@@ -5,6 +5,7 @@ import { todayMembers } from "@spi-code/contracts";
 import { useMemo } from "react";
 import { useStore } from "zustand";
 import { treeServices } from "../app/queue.js";
+import type { IconName } from "../components/icons/Icon.js";
 import { todayContent } from "../components/opened-body/content.js";
 import { askTarget } from "../components/opened-body/OpenedBody.js";
 import { watchStore } from "../store/watch.js";
@@ -14,18 +15,23 @@ import type { PlaceOption } from "./types.js";
 
 const TODAY = { label: "Today", destination: { kind: "today" } } as const;
 const ROWS = 3;
-/** The pages the host packs, by the id it knows them as. */
-const PAGES: readonly AskTarget[] = [
-  { subject: "place:program", label: "Today" },
-  { subject: "place:upstream", label: "Upstream" },
-  { subject: "place:engineering-system", label: "Template" },
-  { subject: "place:environment", label: "Stack" },
-  { subject: "place:releases", label: "Releases" },
-  { subject: "place:security", label: "Security" },
-];
-const servicePage = (id: string): AskTarget => ({ subject: `service:${id}`, label: id, scope: id });
+interface Choice {
+  target: AskTarget;
+  icon: IconName;
+  detail?: string;
+}
 
-/** What a message can carry: the scope's rows that need the operator and no thread has, then the pages. */
+/** The places the host packs, by the id it knows them as. */
+const PLACES: readonly Choice[] = [
+  { target: { subject: "place:program", label: "Today" }, icon: "sun" },
+  { target: { subject: "place:upstream", label: "Upstream" }, icon: "upstream" },
+  { target: { subject: "place:engineering-system", label: "Template" }, icon: "layers" },
+  { target: { subject: "place:environment", label: "Stack" }, icon: "server" },
+  { target: { subject: "place:releases", label: "Releases" }, icon: "tag" },
+  { target: { subject: "place:security", label: "Security" }, icon: "shield" },
+];
+
+/** What a message can carry: the scope's rows that need the operator and no thread has, then the places and the other services. */
 export function usePlaces(scope: string | undefined): {
   places: readonly PlaceOption[];
   targetOf(id: string): AskTarget | undefined;
@@ -35,29 +41,32 @@ export function usePlaces(scope: string | undefined): {
   return useMemo(() => {
     const rows = todayMembers({ lines: body?.briefing.lines })
       .filter(({ member }) => member.fork === scope)
-      .flatMap(({ line, member }) => {
+      .flatMap(({ line, member }): Choice[] => {
         const target = askTarget(todayContent({ line, member, items: [], place: TODAY }));
         return target && !threadOwningRequest(threads, target.subject, target.urls)
-          ? [{ target: { ...target, label: line.headline }, detail: "Needs you" }]
+          ? [{ target: { ...target, label: line.headline }, icon: "inbox", detail: "Needs you" }]
           : [];
       })
       .slice(0, ROWS);
-    const services = treeServices(body?.tree);
-    const own = services.filter((id) => id === scope);
-    const pages = [
-      ...own.map(servicePage),
-      ...PAGES,
-      ...services.filter((id) => id !== scope).map(servicePage),
-    ].map((target) => ({ target, detail: "Page" }));
-    const all = [...rows, ...pages];
-    const targets = new Map(all.map(({ target }) => [target.subject, target]));
+    const others = treeServices(body?.tree)
+      .filter((id) => id !== scope)
+      .map(
+        (id): Choice => ({
+          target: { subject: `service:${id}`, label: id, scope: id },
+          icon: "box",
+        }),
+      );
+    const choices = new Map(
+      [...rows, ...PLACES, ...others].map((choice) => [choice.target.subject, choice]),
+    );
     return {
-      places: [...targets.values()].map(({ subject, label }) => ({
-        id: subject,
-        label,
-        detail: all.find(({ target }) => target.subject === subject)?.detail ?? "",
+      places: [...choices.values()].map(({ target, icon, detail }) => ({
+        id: target.subject,
+        label: target.label,
+        icon,
+        ...(detail ? { detail } : {}),
       })),
-      targetOf: (id) => targets.get(id),
+      targetOf: (id) => choices.get(id)?.target,
     };
   }, [scope, body, threads]);
 }

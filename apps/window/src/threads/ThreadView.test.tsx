@@ -211,18 +211,18 @@ it("renders a heading split by a Unicode line separator", () => {
   expect(all(".thread-md li").map((li) => li.textContent)).toEqual(["one"]);
 });
 
-it("lists pages after @, from + too, and hands the chosen one over without its words", () => {
+it("lists context after @, and hands the chosen one over without its words", () => {
   const onAddPlace = vi.fn();
   const onSend = vi.fn();
   render(fixtureThread({ onAddPlace, onSend, running: false }));
-  const pages = () => all("ul[aria-label='Pages'] button").map((page) => page.textContent);
+  const pages = () => all("ul[aria-label='Context to add'] button").map((page) => page.textContent);
   type("Compare with @par");
   expect(pages()).toEqual(["partition"]);
   click(button("partition"));
   expect(pages()).toEqual([]);
   expect(host.querySelector("textarea")?.value).toBe("Compare with ");
-  expect(onAddPlace).toHaveBeenCalledWith({ id: "partition", label: "partition" });
-  click(button("Add context"));
+  expect(onAddPlace).toHaveBeenCalledWith({ id: "partition", label: "partition", icon: "box" });
+  type("Compare with @");
   expect(pages()).toHaveLength(fixtureThread().places.length);
   type("Compare with ");
   click(button("Send"));

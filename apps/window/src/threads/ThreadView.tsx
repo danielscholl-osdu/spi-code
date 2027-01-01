@@ -1,8 +1,10 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
+import { Icon } from "../components/icons/Icon.js";
 import { Composer } from "./Composer.js";
+import { scopeSays } from "./scopes.js";
 import { Timeline } from "./Timeline.js";
 import type { ThreadViewProps } from "./types.js";
 import "./threads.css";
@@ -13,13 +15,13 @@ export function ThreadView({
   events,
   rows,
   onChangeScope,
-  below,
   dock,
   card,
   docked,
   ...composer
 }: ThreadViewProps) {
   const [away, setAway] = useState(false);
+  const says = useId();
   const toEnd = useRef<(() => void) | null>(null);
   if (!composer.draft)
     return (
@@ -53,22 +55,25 @@ export function ThreadView({
   const { scope } = composer;
   return (
     <section className="thread-view thread-view--draft">
-      <h2 className="thread-draft-heading">
-        What do you want to do in{" "}
-        <button
-          type="button"
-          className="thread-scope"
-          aria-haspopup="dialog"
-          aria-label={`What do you want to do in ${scope.label}, change`}
-          disabled={!onChangeScope}
-          onClick={onChangeScope}
-        >
-          {scope.label} <span aria-hidden="true">▾</span>
-        </button>
-      </h2>
+      <h2 className="thread-draft-heading">What do you want to do?</h2>
+      <button
+        type="button"
+        className="thread-scope"
+        aria-haspopup="dialog"
+        aria-label={`Work in ${scope.label}, change`}
+        aria-describedby={says}
+        disabled={!onChangeScope}
+        onClick={onChangeScope}
+      >
+        {scope.icon && <Icon name={scope.icon} size={16} />}
+        {scope.label}
+        <Icon name="chevD" size={13} className="thread-scope-open" />
+      </button>
+      <p id={says} className="thread-scope-says">
+        {scopeSays(scope.id)}
+      </p>
       <div className="thread-dock-column">
         <Composer {...composer} />
-        {below}
       </div>
     </section>
   );

@@ -5,6 +5,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { isCovered } from "../app/covered.js";
 import { isMacPlatform } from "../app/shortcuts.js";
 import { Icon } from "../components/icons/Icon.js";
+import { AccessMenu } from "./AccessMenu.js";
 import { ModelPicker } from "./ModelPicker.js";
 import { CHIP_ONLY_PROMPT, putBack } from "./store.js";
 import type { ComposerProps, PlaceOption } from "./types.js";
@@ -22,21 +23,18 @@ const mentionKey = (mention: { from: number; query: string } | null) =>
 
 function placeholder({ context, draft, asking, running }: ComposerProps) {
   if (context.length > 0) return CHIP_ONLY_PROMPT;
-  if (draft) return "Ask or describe a change, @ to add a page";
+  if (draft) return "Ask or describe a change, @ to add context";
   if (asking) return "Send to decline and redirect";
   if (running) return "Add to this, or change direction";
-  return "Ask for a follow-up, @ to add a page";
+  return "Ask for a follow-up, @ to add context";
 }
 
 export function Composer(props: ComposerProps) {
   const [text, setText] = useState(props.initialText ?? "");
   const [caret, setCaret] = useState(props.initialText?.length ?? 0);
   const [preview, setPreview] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
   const [highlight, setHighlight] = useState(0);
-  const { supervised } = props;
   const [dismissed, setDismissed] = useState<string | null>(null);
-  const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const { running, context, onStop, stopping } = props;
   const previewed = context.find(({ id }) => id === preview);
@@ -44,38 +42,14 @@ export function Composer(props: ComposerProps) {
 
   const mention = mentionAt(text, caret);
   const taken = new Set(context.map(({ id }) => id));
-  const mentioned = !adding && mention !== null && mentionKey(mention) !== dismissed;
-  const choices =
-    mentioned || adding
-      ? props.places.filter(
-          (place) =>
-            !taken.has(place.id) &&
-            (!mentioned || place.label.toLowerCase().includes(mention.query)),
-        )
-      : [];
-  const offers = adding && supervised !== undefined;
-  const options = choices.length + (offers ? 1 : 0);
-  const at = Math.min(highlight, options - 1);
+  const mentioned = mention !== null && mentionKey(mention) !== dismissed;
+  const choices = mentioned
+    ? props.places.filter(
+        (place) => !taken.has(place.id) && place.label.toLowerCase().includes(mention.query),
+      )
+    : [];
+  const at = Math.min(highlight, choices.length - 1);
 
-  useEffect(() => {
-    if (!adding) return;
-    const close = (event: MouseEvent) => {
-      if (!box.current?.contains(event.target as Node)) setAdding(false);
-    };
-    const leave = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (!box.current?.contains(event.target as Node)) return;
-      event.preventDefault();
-      setAdding(false);
-      input.current?.focus();
-    };
-    document.addEventListener("mousedown", close);
-    document.addEventListener("keydown", leave);
-    return () => {
-      document.removeEventListener("mousedown", close);
-      document.removeEventListener("keydown", leave);
-    };
-  }, [adding]);
   useEffect(() => {
     // A refused draft can come back under a dialog, whose next key is not for this box.
     if (props.draft && !isCovered()) input.current?.focus();
@@ -125,22 +99,13 @@ export function Composer(props: ComposerProps) {
   });
 
   const addPlace = (place: PlaceOption) => {
-    if (mentioned) {
-      const rest = `${text.slice(0, mention.from)}${text.slice(caret)}`;
-      setText(rest);
-      setCaret(mention.from);
-      onType?.(rest);
-    }
-    setAdding(false);
+    if (!mentioned) return;
+    const rest = `${text.slice(0, mention.from)}${text.slice(caret)}`;
+    setText(rest);
+    setCaret(mention.from);
+    onType?.(rest);
     setHighlight(0);
     props.onAddPlace?.(place);
-    input.current?.focus();
-  };
-
-  const supervise = () => {
-    supervised?.onChange(!supervised.on);
-    setAdding(false);
-    setHighlight(0);
     input.current?.focus();
   };
 
@@ -163,7 +128,7 @@ export function Composer(props: ComposerProps) {
   };
 
   return (
-    <div ref={box} className="thread-composer" data-draft={props.draft || undefined}>
+    <div className="thread-composer" data-draft={props.draft || undefined}>
       {context.length > 0 && (
         <div className="thread-chips">
           {context.map((chip) => (
@@ -199,30 +164,27 @@ export function Composer(props: ComposerProps) {
           setText(value);
           setCaret(at);
           setHighlight(0);
-          setAdding(false);
           onType?.(value);
           if (mentionKey(mentionAt(value, at)) !== dismissed) setDismissed(null);
         }}
         onSelect={(event) => setCaret(event.currentTarget.selectionStart ?? 0)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing) return;
-          if (options > 0) {
+          if (choices.length > 0) {
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               const step = event.key === "ArrowDown" ? 1 : -1;
-              setHighlight((at + step + options) % options);
+              setHighlight((at + step + choices.length) % choices.length);
               return;
             }
-            if (event.key === "Enter" || (event.key === "Tab" && mentioned)) {
+            if (event.key === "Enter" || event.key === "Tab") {
               event.preventDefault();
               const place = choices[at];
               if (place) addPlace(place);
-              else supervise();
               return;
             }
             if (event.key === "Escape") {
               event.preventDefault();
-              setAdding(false);
               setDismissed(mentionKey(mention));
               return;
             }
@@ -233,8 +195,8 @@ export function Composer(props: ComposerProps) {
           }
         }}
       />
-      {options > 0 && (
-        <ul className="thread-menu" aria-label={offers ? "Add to the message" : "Pages"}>
+      {choices.length > 0 && (
+        <ul className="thread-menu" aria-label="Context to add">
           {choices.map((place, index) => (
             <li key={place.id}>
               <button
@@ -243,29 +205,12 @@ export function Composer(props: ComposerProps) {
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => addPlace(place)}
               >
+                <Icon name={place.icon} size={15} />
                 <span>{place.label}</span>
                 {place.detail && <small>{place.detail}</small>}
               </button>
             </li>
           ))}
-          {offers && (
-            <li className="thread-supervised">
-              <button
-                type="button"
-                aria-pressed={supervised.on}
-                data-on={at === choices.length || undefined}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={supervise}
-              >
-                <span>Supervised</span>
-                <small>
-                  {supervised.on
-                    ? "On · Copilot asks before each edit"
-                    : "Off · edits on the branch don't ask"}
-                </small>
-              </button>
-            </li>
-          )}
         </ul>
       )}
       {props.notice && (
@@ -274,22 +219,7 @@ export function Composer(props: ComposerProps) {
         </p>
       )}
       <div className="thread-composer-row">
-        <button
-          type="button"
-          className="thread-add"
-          aria-label="Add context"
-          title={supervised ? "Add a page, or turn Supervised on or off" : "Add a page"}
-          aria-expanded={adding}
-          disabled={props.places.length === 0 && !supervised}
-          onClick={() => {
-            setAdding(!adding);
-            setDismissed(mentionKey(mention));
-            setHighlight(0);
-            input.current?.focus();
-          }}
-        >
-          +
-        </button>
+        {props.access && <AccessMenu scope={props.scope.id} {...props.access} />}
         {running && typed && !props.asking && (
           <span className="thread-steer-hint">
             {`↵ steer · ${isMacPlatform() ? "⌥" : "Alt+"}↵ next turn`}

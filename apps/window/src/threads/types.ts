@@ -13,6 +13,7 @@ import type {
 } from "@spi-code/contracts";
 import type { ReactNode } from "react";
 import type { IconName } from "../components/icons/Icon.js";
+import type { AccessMenuProps } from "./AccessMenu.js";
 import type { ResolveRequest } from "./Markdown.js";
 
 /** How a call or a setup step ended. `unknown` is a step whose end the host never saw. */
@@ -168,6 +169,7 @@ export interface ContextChip {
 export interface PlaceOption {
   id: string;
   label: string;
+  icon: IconName;
   detail?: string;
 }
 
@@ -216,8 +218,8 @@ export interface ComposerProps {
   account?: CopilotAccount;
   onRefreshModels?(): void;
   onOpenLink?(url: string): void;
-  /** Whether Copilot asks before each edit on the branch; absent where a scope has none. */
-  supervised?: { on: boolean; onChange(on: boolean): void } | undefined;
+  /** What Copilot may do without asking; absent until the thread is known. */
+  access?: Omit<AccessMenuProps, "scope"> | undefined;
   /** A turn runs or a message waits for one: Stop shows, and what is sent steers it or waits. */
   running: boolean;
   /** Stop was pressed and the turn has not ended. */
@@ -277,8 +279,6 @@ export interface ThreadViewProps extends ComposerProps {
   rows?: RowActions | undefined;
   /** A draft's scope control, which opens the scope picker; once sent the scope is fixed. */
   onChangeScope?(): void;
-  /** What a draft shows under its composer. */
-  below?: ReactNode;
   /** What waits on the operator, above the composer. */
   dock?: ReactNode;
   /** The thread card, over the conversation or beside it. */

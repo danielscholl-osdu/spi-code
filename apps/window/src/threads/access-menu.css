@@ -1,0 +1,20 @@
+/* Copyright 2026, Daniel Scholl */
+/* SPDX-License-Identifier: MIT */
+
+.access-chip { display: inline-flex; flex: none; align-items: center; gap: 6px; height: 28px; margin-left: -6px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent; color: var(--text-muted); font: inherit; font-size: var(--text-sm); white-space: nowrap; cursor: pointer; }
+.access-chip:is(:hover, [data-popup-open]):not(:disabled) { background: var(--surface-raised); color: var(--text-strong); }
+.access-chip:disabled { cursor: default; }
+
+.access-menu-positioner { z-index: 30; }
+.access-menu { box-sizing: border-box; width: 300px; max-width: var(--available-width); padding: 10px 12px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); box-shadow: 0 8px 24px rgb(0 0 0 / 0.14); color: var(--text); font: var(--text-sm)/1.5 var(--font-sans); outline: none; }
+.access-menu p { margin: 0; }
+.access-menu-head { padding-bottom: 6px; color: var(--text-muted); font-size: var(--text-xs); }
+.access-levels { display: flex; padding: 2px; border-radius: 8px; background: var(--surface-raised); }
+.access-levels > [role="menuitemradio"] { display: grid; flex: 1; place-items: center; height: 28px; border-radius: 6px; color: var(--text-muted); cursor: pointer; outline: none; }
+.access-levels > [data-highlighted] { background: var(--hover); color: var(--text-strong); }
+.access-levels > [data-checked] { background: var(--surface); box-shadow: 0 0 0 1px var(--border); color: var(--text-strong); }
+.access-levels > :focus-visible { position: relative; box-shadow: 0 0 0 2px var(--accent); }
+.access-menu-says { padding-top: 8px; }
+.access-menu-says > b { color: var(--text-muted); font-weight: 400; }
+.access-menu-says > b[data-chosen] { color: var(--text-strong); }
+.access-menu-says > p { min-height: 3em; color: var(--text-muted); font-size: var(--text-xs); }

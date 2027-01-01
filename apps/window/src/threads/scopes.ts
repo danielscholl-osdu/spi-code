@@ -17,6 +17,7 @@ export const PLACE_SCOPES = [
     label: "Stack",
     said: "Environment",
     icon: "server",
+    repository: "osdu-spi-stack",
     route: { kind: "today", tab: "stack" },
   },
   {
@@ -24,6 +25,7 @@ export const PLACE_SCOPES = [
     label: "Template",
     said: "Template",
     icon: "layers",
+    repository: "osdu-spi",
     route: { kind: "today", tab: "template" },
   },
 ] as const satisfies readonly {
@@ -31,6 +33,7 @@ export const PLACE_SCOPES = [
   label: string;
   said: string;
   icon: IconName;
+  repository: string;
   route: Route;
 }[];
 
@@ -41,6 +44,12 @@ export const scopeLabel = (scope: string): string =>
 
 export const scopeIcon = (scope: string): IconName =>
   scope === PROGRAM ? "sun" : (place(scope)?.icon ?? "box");
+
+/** What picking the scope decides, in one line under it. */
+export const scopeSays = (scope: string): string =>
+  scope === PROGRAM
+    ? "Copilot reads every service and changes no code"
+    : `Copilot works in the ${place(scope)?.repository ?? scope} repository`;
 
 /** Whether a thread can start in the scope: a fork the sweep lists, a place scope or the program. */
 export function canStartIn(scope: string, tree: readonly { id: string }[] | undefined): boolean {

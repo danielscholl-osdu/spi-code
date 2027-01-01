@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 import {
-  type AccessMode,
   changeCounts,
   chipJobs,
   type JobSummary,
@@ -43,16 +42,14 @@ import { JobChip } from "./JobChip.js";
 import { jobClock } from "./JobRow.js";
 import { ledgerJobs } from "./jobs.js";
 import { jobKey, jobsStore } from "./jobs-store.js";
-import { canBranch } from "./lands-in.js";
 import { useModelPrefs } from "./model-prefs.js";
 import { catalogModels, displayedChoice, FUSION_START } from "./models.js";
 import { openPlace } from "./open-place.js";
 import { PlanDock } from "./PlanDock.js";
 import { openScopePicker } from "./picker.js";
 import { requestLinks, resolveRequest } from "./request-links.js";
-import { ALL_SERVICES, canStartIn, PROGRAM, scopeLabel } from "./scopes.js";
+import { ALL_SERVICES, canStartIn, PROGRAM, scopeIcon, scopeLabel } from "./scopes.js";
 import { type Draft, NEW_THREAD, type ThreadSummary, threadChoice, threadStore } from "./store.js";
-import { suggestions } from "./suggestions.js";
 import { type SideTab, sideOf, surfaceStore } from "./surface-store.js";
 import { scopeHead, ThreadCard } from "./ThreadCard.js";
 import { ThreadButtons, ThreadTitle } from "./ThreadHeader.js";
@@ -79,18 +76,6 @@ function draftNotice(draft: Pick<Draft, "chip" | "failure">): string | undefined
 
 const openLink = (url: string) => void window.spi?.openExternal(url);
 const placeName = (scope: string) => (scope === PROGRAM ? ALL_SERVICES : scopeLabel(scope));
-
-const supervision = (
-  scope: string,
-  mode: AccessMode | undefined,
-  onChange: (mode: AccessMode) => void,
-) =>
-  canBranch(scope)
-    ? {
-        on: mode === "supervised",
-        onChange: (on: boolean) => onChange(on ? "supervised" : "auto-accept-edits"),
-      }
-    : undefined;
 
 function useModels(key: string) {
   const { catalog, catalogFailure, choices, events, choose, listModels } = useStore(threadStore);
@@ -123,7 +108,6 @@ function DraftPage() {
   const registry = useRegistry();
   const models = useModels("draft");
   const { places, targetOf } = usePlaces(draft?.scope);
-  const [filled, setFilled] = useState<{ words: readonly string[]; focus: true }>();
   useEffect(() => {
     if (!draft && window.location.hash === routeHash({ kind: "thread", id: NEW_THREAD }))
       replaceRoute(registry.fallback);
@@ -146,7 +130,7 @@ function DraftPage() {
   if (!draft) return null;
   const { scope } = draft;
   const state = threadStore.getState();
-  const name = { id: scope, label: placeName(scope) };
+  const name = { id: scope, label: placeName(scope), icon: scopeIcon(scope) };
   return (
     <>
       <PaneTitle>
@@ -167,6 +151,7 @@ function DraftPage() {
           starting
           stopping={stopping}
           scope={name}
+          access={{ mode: draft.accessMode }}
           context={[]}
           onRemoveContext={() => {}}
           onSend={() => {}}
@@ -185,14 +170,14 @@ function DraftPage() {
             if (target) state.attachDraftChip(target);
           }}
           initialText={draft.failure?.words ?? draft.text}
-          returned={covered ? undefined : (filled ?? unsent)}
-          onReturned={() => (filled ? setFilled(undefined) : state.takeUnsent(NEW_THREAD))}
+          returned={covered ? undefined : unsent}
+          onReturned={() => state.takeUnsent(NEW_THREAD)}
           onType={(box) => state.typeInBox(NEW_THREAD, box)}
           draft
           running={false}
           scope={name}
           onChangeScope={() => openScopePicker({ mode: "change", current: scope })}
-          supervised={supervision(scope, draft.accessMode, state.setDraftAccess)}
+          access={{ mode: draft.accessMode, onChange: state.setDraftAccess }}
           context={draftChips(draft)}
           onRemoveContext={state.removeDraftChip}
           notice={draftNotice(draft)}
@@ -210,23 +195,6 @@ function DraftPage() {
             })
           }
           onStop={() => {}}
-          below={
-            draft.subject ? undefined : (
-              <ul className="thread-suggestions" aria-label="Suggestions">
-                {suggestions(scope, body).map((words) => (
-                  <li key={words}>
-                    <button
-                      type="button"
-                      className="thread-line"
-                      onClick={() => setFilled({ words: [words], focus: true })}
-                    >
-                      {words}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )
-          }
         />
       )}
     </>
@@ -569,11 +537,11 @@ function Conversation({ id }: { id: string }) {
           stopping={stopping}
           asking={asking}
           scope={scope ? { id: scope, label: scopeLabel(scope) } : { id: "", label: NOT_KNOWN }}
-          supervised={
-            summary &&
-            supervision(summary.thread.scope, summary.thread.accessMode, (mode) =>
-              state.setAccess(id, mode),
-            )
+          access={
+            summary && {
+              mode: summary.thread.accessMode,
+              onChange: (mode) => state.setAccess(id, mode),
+            }
           }
           context={held ? draftChips(held) : []}
           onRemoveContext={() => state.removeChip(id)}

@@ -22,7 +22,7 @@ A thread has one scope, picked from a fixed list SPI Code seeds from the fleet: 
 
 - A fork and its upstream share history through the fork's upstream branch, so one clone holds both.
 - A scope's repository is cloned on first use, and the clone is the first row of the timeline. Nothing is cloned for a scope that never has a thread.
-- Before the first message the draft's heading changes the scope and keeps the typed text. After that the scope is fixed, because the worktree and history belong to one folder.
+- Before the first message the button under the draft's heading changes the scope and keeps the typed text and the access level. After that the scope is fixed, because the worktree and history belong to one folder.
 - An All services thread reads across everything and changes no code. It has no repository folder or file tools.
 
 ## Lands in
@@ -61,7 +61,8 @@ A thread starts as a draft in the centre, and nothing is sent until the operator
 | Find or ask: a sentence in ⌘K, then Ask Copilot | The open service, Template or Environment, otherwise All services | the open row, if any; the sentence becomes the text |
 | Continue in, on an All services answer | The scope chosen | the answer, as a finding, shown as lineage |
 
-- The draft's heading, "What do you want to do in <scope ▾>", is the only place the scope shows. Up to three suggestions put their words in the composer and send nothing.
+- Under the draft's heading, "What do you want to do?", a button carries the scope's icon and name and opens the scope picker. One line below says what the scope decides: "Copilot works in the legal repository", or for All services "Copilot reads every service and changes no code". The scope is where the thread works, and context added with @ never changes it.
+- A draft offers no suggested questions.
 - A draft has no thread card and no side panel until its first message is sent. A draft with a chip and no text sends the chip with a fixed sentence, which the empty composer shows as its placeholder.
 - ⌘N inside a draft moves it to another scope and keeps its text.
 
@@ -73,7 +74,7 @@ Ask about this is the only Copilot control on a row or popover, and it sends not
 |---|---|---|
 | Scope instructions | The scope's repositories and remotes, the branch model, which paths the fork owns, where each kind of change lands, what Copilot may do here, and that SPI tools answer program questions before GitHub or GitLab | Every turn, resent only when they change |
 | Program rules | Standing rules learned running the program, plus the rules for the scope's own repository | With the scope instructions |
-| Context chips | The place, row or popover the thread started from, packed from the saved sweep. Never a raw log, diff or issue body | On the first message, and when the operator adds one with @ or + |
+| Context chips | The place, row or popover the thread started from, packed from the saved sweep. Never a raw log, diff or issue body | On the first message, and when the operator adds one with @ |
 | SPI tools | Reads over the last saved sweep, each saying when the sweep read it | When Copilot asks |
 | [Guides](#guides) | The steps for recurring work, read with `spi_guide`. The instructions give each guide's title and when to use it, never its steps | When Copilot asks |
 
@@ -148,7 +149,7 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 - Copilot's built-in file tools are offered only after the host proves the sandbox. Until then a thread offers SPI tools only and says why.
 - Every other runtime permission kind (URL fetch, memory, MCP, hooks, extensions, workflows) is refused in every mode, and so is an SPI tool not offered in this turn.
 - A request to leave the sandbox, a permissive sandbox or a path grant is refused, whatever its kind. An approval is never granted by its kind alone, because a request to leave the sandbox arrives as an ordinary write with a flag.
-- Plan mode, a terminal, Open in editor, file and image attachments, @ for files, $ and / are not offered. T3 Code's Auto and Full access modes are not offered.
+- Plan mode, a terminal, Open in editor, file and image attachments, @ for files, $ and / are not offered. T3 Code's Auto mode, where the provider decides what is routine, is not offered.
 
 ## Commands and jobs
 
@@ -221,12 +222,12 @@ Copilot's file tools run inside the Copilot SDK's sandbox, set through the sessi
 - On Windows, Copilot's sandbox and the host's confined Git are off unless `SPI_CODE_WINDOWS_CONFINEMENT=1` is set, and then need Windows 11 24H2 build 26100.9278 or later. Otherwise a Windows thread asks and reads with SPI tools, and a push that needs a commit says confined Git is not available on this platform yet.
 - The host's own `git add` and `git commit` run confined under `@microsoft/mxc-sdk`, so a program a nested repository's config names, such as `core.fsmonitor` or a filter driver, runs confined. They run with hooks off and without signing. Status, diff and push run outside the sandbox under the operator's sign-in, never follow the worktree's `.git` file, and pass `--ignore-submodules=all` for status and diff.
 
-## Approvals and Supervised
+## Approvals and access
 
-- A thread with a branch starts in auto-accept edits: an edit in the worktree passes without asking, and the changes bar and side panel show what changed. A thread with no branch is supervised, and its edits are refused anyway.
-- Supervised is the last row of the composer's + menu: "Off · edits on the branch don't ask", "On · Copilot asks before each edit". It belongs to the thread, holds in a running turn, and leaves one line in the timeline when it turns on or off. An All services thread has no such row.
+- A thread runs at one of two levels. Full access is where every thread starts: an edit in the worktree, a command and `open_request` pass without asking, and the changes bar, the side panel and the command rows show what was done. Supervised asks before each of them. At either level, an edit in a thread with no branch is refused.
+- The composer's access control names the level in every scope, All services included, and its menu says what each level lets Copilot do there. The level belongs to the thread and holds in a running turn. A change leaves one line in the timeline.
 - An edit the sandbox has not yet confirmed asks, and an edit already waiting still waits, whatever the mode.
-- Supervised asks before `open_request` sends the branch. With Supervised off, it commits and pushes only the thread's branch and opens or updates its request. Merges stay with the operator.
+- Supervised asks before `open_request` sends the branch. At Full access, it commits and pushes only the thread's branch and opens or updates its request. Merges stay with the operator.
 - An approval names the act as a question with its target linked, the facts the host bound, Decline and a button that names the act. An edit's approval shows its diff.
 - Enter alone never approves. A message sent while an approval or card waits declines it and redirects Copilot, and the composer's placeholder says "Send to decline and redirect".
 - The host checks the bound facts again on approval, before anything is sent. A merge is never sent twice: after an interruption its outcome comes from a lookup.
@@ -283,8 +284,8 @@ One thing at a time asks for a decision: an approval or card, then the owner war
 ### The composer
 
 - ↵ sends, and steers an ordinary running turn at a step boundary. During a staged Copilot Fusion turn, the message waits for the next turn. ⌥↵ holds a message for the next turn. ⇧↵ is a new line. Escape or Stop stops the turn. Escape with focus in an opened command card, a click on its text included, closes the card and never stops the turn.
-- @ completes places, and + lists the scope's page and its rows that need the operator. A row a thread already owns opens that thread instead.
-- The composer names no access mode; Supervised is in the + menu.
+- @ adds context: up to three of the scope's rows that need the operator, then Today, Upstream and the tabs, then the other services, each with its icon. It leaves out the thread's own service page, which Copilot can read for itself, and a row a thread already owns.
+- The access control sits at the bottom left, across from the model. There is no + menu.
 
 ### The thread card
 

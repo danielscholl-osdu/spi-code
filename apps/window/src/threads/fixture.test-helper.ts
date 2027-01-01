@@ -36,7 +36,7 @@ export const FIXTURE_PLACES: PlaceOption[] = [
   "indexer",
   "storage",
   "search",
-].map((label) => ({ id: label.toLowerCase(), label }));
+].map((label) => ({ id: label.toLowerCase(), label, icon: "box" }));
 
 type Call = Extract<TimelineEntry, { kind: "call" }>;
 

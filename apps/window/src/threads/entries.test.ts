@@ -330,7 +330,7 @@ it("says an edit a restart cut off was not applied", () => {
   );
 });
 
-it("says when the operator turned Supervised on or off", () => {
+it("says when the operator changed the access level", () => {
   expect(
     receipts([
       created,
@@ -338,8 +338,8 @@ it("says when the operator turned Supervised on or off", () => {
       event("u1", { type: "thread.access-changed", accessMode: "auto-accept-edits" }),
     ]),
   ).toEqual([
-    "You turned Supervised on. Copilot asks before each edit.",
-    "You turned Supervised off. Edits on the branch don't ask.",
+    "You chose Supervised. Copilot asks before each edit, command and pull request.",
+    "You chose Full access. Copilot edits, runs commands and opens pull requests without asking.",
   ]);
 });
 
@@ -355,7 +355,7 @@ it("draws one approval and one receipt when an edit the host passed was asked af
     { approvalId: "asked", status: "pending" },
   ]);
   expect(receipts([...events, answers("asked", true)])).toEqual([
-    "You turned Supervised on. Copilot asks before each edit.",
+    "You chose Supervised. Copilot asks before each edit, command and pull request.",
     "You approved the edit to a.ts",
   ]);
 });
