@@ -148,6 +148,7 @@ export class ThreadEngine<Tool> {
     this.assertOpen();
     const id = randomUUID();
     const { text } = this.redactor;
+    const { accessMode } = thread;
     this.record(id, [
       {
         type: "thread.created",
@@ -157,9 +158,14 @@ export class ThreadEngine<Tool> {
           ...(thread.subject === undefined ? {} : { subject: text(thread.subject) }),
           ...(thread.parent === undefined ? {} : { parent: text(thread.parent) }),
           ...(thread.startedOn === undefined ? {} : { startedOn: thread.startedOn }),
-          ...(thread.accessMode === undefined ? {} : { accessMode: thread.accessMode }),
+          ...(accessMode === "supervised" || accessMode === "auto-accept-edits"
+            ? { accessMode }
+            : {}),
         },
       },
+      ...(accessMode === "ask-except-edits"
+        ? [{ type: "thread.access-changed", accessMode } as const]
+        : []),
     ]);
     return id;
   }

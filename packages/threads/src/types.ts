@@ -26,7 +26,7 @@ export interface ThreadDefinition {
   landsIn?: ThreadLanding;
   request?: ThreadRequest;
   pushedHead?: string;
-  /** The operator's own choice; absent leaves it to where the thread works. */
+  /** The operator's access choice. A thread with no choice uses Full access. */
   accessMode?: AccessMode;
 }
 
@@ -196,7 +196,7 @@ export interface ApprovalRequest {
   asked?: boolean;
 }
 
-export type AccessMode = "supervised" | "auto-accept-edits";
+export type AccessMode = "supervised" | "ask-except-edits" | "auto-accept-edits";
 
 export interface ApprovalCheck {
   readonly signal: AbortSignal;

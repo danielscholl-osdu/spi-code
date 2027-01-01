@@ -54,7 +54,7 @@ const threadRequest = z.strictObject({
   url: z.url({ protocol: /^https$/ }),
   draft: z.boolean().optional(),
 });
-const accessMode = z.enum(["supervised", "auto-accept-edits"]);
+const accessMode = z.enum(["supervised", "ask-except-edits", "auto-accept-edits"]);
 export type AccessMode = z.infer<typeof accessMode>;
 /** `subject`: the id of the row or popover the thread started from, which it then owns. */
 const identity = {
@@ -64,7 +64,7 @@ const identity = {
   /** The thread this one continues, whose finding its first message carries. */
   parent: id.optional(),
   startedOn: z.literal("upstream").optional(),
-  /** What the operator chose for the thread's edits; absent leaves it to where the thread works. */
+  /** The operator's access choice. A thread with no choice uses Full access. */
   accessMode: accessMode.optional(),
 };
 const definition = z.strictObject({

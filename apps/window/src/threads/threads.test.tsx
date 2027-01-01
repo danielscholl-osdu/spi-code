@@ -3847,24 +3847,33 @@ const level = (label: string) => {
 };
 const says = () => document.querySelector(".access-menu-says")?.textContent;
 
-it("chooses Supervised for a draft, keeps it when the scope moves, and starts the thread with it", async () => {
+it("keeps the draft's middle level when its scope moves to All services and back", async () => {
   await go("#service/partition");
   await click(buttonNamed("New thread in partition"));
   expect(accessChip().textContent).toBe("Full access");
   await click(accessChip());
   expect(levels()).toEqual([
     ["Supervised", "false"],
+    ["Auto-accept edits", "false"],
     ["Full access", "true"],
   ]);
-  await click(level("Supervised"));
+  await click(level("Auto-accept edits"));
+  expect(accessChip().textContent).toBe("Auto-accept edits");
+  await act(async () => threadStore.getState().setDraftScope("program"));
   expect(accessChip().textContent).toBe("Supervised");
+  await click(accessChip());
+  expect(levels()).toEqual([
+    ["Supervised", "true"],
+    ["Full access", "false"],
+  ]);
+  await press("Escape", document.activeElement);
   await act(async () => threadStore.getState().setDraftScope("legal"));
-  expect(accessChip().textContent).toBe("Supervised");
+  expect(accessChip().textContent).toBe("Auto-accept edits");
   await type("Fix it");
   await click(buttonNamed("Send"));
   expect(host.sent("thread.start").at(-1)?.payload).toMatchObject({
     scope: "legal",
-    accessMode: "supervised",
+    accessMode: "ask-except-edits",
   });
 });
 
@@ -3930,6 +3939,9 @@ it("walks the access levels from the keyboard, and Escape closes the menu withou
   await vi.waitFor(() => expect(document.activeElement).toBe(level("Supervised")));
   expect(says()).toMatch(/^Supervised/);
   await press("ArrowRight", document.activeElement);
+  await vi.waitFor(() => expect(document.activeElement).toBe(level("Auto-accept edits")));
+  expect(says()).toMatch(/^Auto-accept edits/);
+  await press("ArrowRight", document.activeElement);
   await vi.waitFor(() => expect(document.activeElement).toBe(level("Full access")));
   expect(says()).toMatch(/^Full access/);
   await press("Escape", document.activeElement);
@@ -3954,6 +3966,10 @@ it("offers both access levels in All services, where only commands ask", async (
     scope: "program",
     accessMode: "supervised",
   });
+  host.addThread("p1", { scope: "program", accessMode: "ask-except-edits" }, "Open");
+  await act(async () => host.relist());
+  await go("#thread/p1");
+  expect(accessChip().textContent).toBe("Supervised");
 });
 
 it("still completes a place with Tab from an @mention", async () => {

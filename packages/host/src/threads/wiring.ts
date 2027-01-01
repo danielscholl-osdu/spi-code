@@ -232,7 +232,7 @@ export function openThreadHost(options: ThreadHostOptions) {
     const commandOffers = jobOffers(
       jobs,
       ({ threadId, turnId }) => ({
-        supervised: engine.read(threadId).thread.accessMode === "supervised",
+        supervised: accessModeOf(engine.read(threadId).thread) !== "auto-accept-edits",
         events: jobApprovals.get(turnId),
       }),
       async (id) => (await worktreeOf(id))?.target.worktree.cwd ?? threadFolder(id),
@@ -617,7 +617,7 @@ export function openThreadHost(options: ThreadHostOptions) {
             body: copilot.body,
             signal: copilot.turn.signal,
             approve: async (detail) => {
-              if (accessModeOf(engine.read(id).thread) !== "supervised") return true;
+              if (accessModeOf(engine.read(id).thread) === "auto-accept-edits") return true;
               return (
                 (await publicationApprovals.get(copilot.turn.turnId)?.({
                   approvalId: randomUUID(),

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -2583,18 +2583,66 @@ it("takes back only a message no turn has read", async () => {
   database.close();
 });
 
-it("passes edits on a branch and asks before them anywhere else, until the operator chooses", () => {
-  const landsIn = {
-    target: "fork-main",
-    branch: "spi/retry",
-    baseRef: "refs/remotes/origin/main",
-    worktree: "/workspace/thread",
-    head: "a".repeat(40),
-  } as const;
-  expect(accessModeOf({})).toBe("supervised");
-  expect(accessModeOf({ landsIn: { target: "asking" } })).toBe("supervised");
-  expect(accessModeOf({ landsIn })).toBe("auto-accept-edits");
-  expect(accessModeOf({ landsIn, accessMode: "supervised" })).toBe("supervised");
+it("keeps Full access as the default in every scope and uses Supervised for the middle level in All services", () => {
+  expect(accessModeOf({ scope: "partition" })).toBe("auto-accept-edits");
+  expect(accessModeOf({ scope: "program" })).toBe("auto-accept-edits");
+  expect(accessModeOf({ scope: "partition", accessMode: "ask-except-edits" })).toBe(
+    "ask-except-edits",
+  );
+  expect(accessModeOf({ scope: "program", accessMode: "ask-except-edits" })).toBe("supervised");
+});
+
+it("replays the access choices written by v0.26.1 without changing its rows", () => {
+  using database = new DatabaseSync(":memory:");
+  const { engine } = harness(database);
+  const rows = JSON.parse(
+    readFileSync(new URL("./fixtures/v0.26.1-access-journal.json", import.meta.url), "utf8"),
+  ) as { thread_id: string; sequence: number; at: number; payload: string }[];
+  const insert = database.prepare("INSERT INTO thread_engine_journal VALUES (?, ?, ?, ?)");
+  // Keep auto-settlement independent of how long ago the fixture was captured.
+  vi.spyOn(Date, "now").mockReturnValue(Math.max(...rows.map(({ at }) => at)));
+  try {
+    for (const { thread_id, sequence, at, payload } of rows)
+      insert.run(thread_id, sequence, at, payload);
+    expect(engine.list()).toEqual([]);
+    const reopened = harness(database).engine;
+    expect(
+      Object.fromEntries(
+        reopened
+          .list()
+          .map(({ thread, status }) => [
+            thread.title,
+            [thread.accessMode, accessModeOf(thread), status],
+          ]),
+      ),
+    ).toEqual({
+      "Never set": [undefined, "auto-accept-edits", "Open"],
+      "Created at Full access": ["auto-accept-edits", "auto-accept-edits", "Open"],
+      "Changed back to Full access": ["auto-accept-edits", "auto-accept-edits", "Open"],
+      "Left at Supervised": ["supervised", "supervised", "Open"],
+    });
+    expect(
+      database.prepare("SELECT * FROM thread_engine_journal ORDER BY thread_id, sequence").all(),
+    ).toEqual(rows);
+  } finally {
+    vi.mocked(Date.now).mockRestore();
+  }
+});
+
+it("rolls back a new thread if its initial access row cannot be written", () => {
+  using database = new DatabaseSync(":memory:");
+  const { engine } = harness(database);
+  database.exec(`
+    CREATE TRIGGER refuse_initial_access BEFORE INSERT ON thread_engine_journal
+    WHEN json_extract(NEW.payload, '$.type') = 'thread.access-changed'
+    BEGIN SELECT RAISE(FAIL, 'initial access write failed'); END;
+  `);
+  expect(() => engine.create({ scope: "partition", accessMode: "ask-except-edits" })).toThrow(
+    "initial access write failed",
+  );
+  expect(engine.list()).toEqual([]);
+  expect(harness(database).engine.list()).toEqual([]);
+  expect(database.prepare("SELECT * FROM thread_engine_journal").all()).toEqual([]);
 });
 
 it("keeps the operator's edit choice across a reopen, once per change, and moves no row for it", () => {
@@ -2608,6 +2656,8 @@ it("keeps the operator's edit choice across a reopen, once per change, and moves
     sequence: sequence + 1,
     updatedAt,
   });
+  engine.setAccess(id, "ask-except-edits");
+  expect(harness(database).engine.read(id).thread.accessMode).toBe("ask-except-edits");
   engine.setAccess(id, "auto-accept-edits");
   expect(harness(database).engine.read(id).thread.accessMode).toBe("auto-accept-edits");
   database.close();

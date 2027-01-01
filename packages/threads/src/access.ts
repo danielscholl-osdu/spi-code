@@ -3,13 +3,17 @@
 
 import type { AccessMode, ThreadDefinition } from "./types.js";
 
-export const ACCESS_MODES: readonly AccessMode[] = ["supervised", "auto-accept-edits"];
+export const ACCESS_MODES: readonly AccessMode[] = [
+  "supervised",
+  "ask-except-edits",
+  "auto-accept-edits",
+];
 
-/** What the operator chose, else edits pass once the thread has its own branch and ask before that. */
+/** Full access is the default. All services has no edits, so the middle level acts as Supervised. */
 export function accessModeOf({
   accessMode,
-  landsIn,
-}: Pick<ThreadDefinition, "accessMode" | "landsIn">): AccessMode {
-  if (accessMode) return accessMode;
-  return landsIn && "branch" in landsIn ? "auto-accept-edits" : "supervised";
+  scope,
+}: Pick<ThreadDefinition, "accessMode" | "scope">): AccessMode {
+  if (scope === "program" && accessMode === "ask-except-edits") return "supervised";
+  return accessMode ?? "auto-accept-edits";
 }

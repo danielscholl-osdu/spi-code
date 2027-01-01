@@ -77,7 +77,7 @@ export function AccessMenu({ scope, mode, onChange }: AccessMenuProps) {
               </span>
             ))}
             <div className="access-menu-says" aria-hidden="true">
-              <b data-chosen={shown === current || undefined}>{shown.label}</b>
+              <b data-chosen={shown.mode === current.mode || undefined}>{shown.label}</b>
               <p>{shown.says}</p>
             </div>
           </Menu.Popup>

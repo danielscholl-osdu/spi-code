@@ -1,0 +1,44 @@
+[
+  {
+    "thread_id": "44a2a8f3-9354-4e32-bcca-0260cf1976ce",
+    "sequence": 1,
+    "at": 1798828743145,
+    "payload": "{\"type\":\"thread.created\",\"thread\":{\"scope\":\"partition\",\"title\":\"Changed back to Full access\"}}"
+  },
+  {
+    "thread_id": "44a2a8f3-9354-4e32-bcca-0260cf1976ce",
+    "sequence": 2,
+    "at": 1798828743145,
+    "payload": "{\"type\":\"thread.access-changed\",\"accessMode\":\"supervised\"}"
+  },
+  {
+    "thread_id": "44a2a8f3-9354-4e32-bcca-0260cf1976ce",
+    "sequence": 3,
+    "at": 1798828743146,
+    "payload": "{\"type\":\"thread.access-changed\",\"accessMode\":\"auto-accept-edits\"}"
+  },
+  {
+    "thread_id": "8738f10c-6c26-42f6-8230-d02496fa2118",
+    "sequence": 1,
+    "at": 1798828743146,
+    "payload": "{\"type\":\"thread.created\",\"thread\":{\"scope\":\"partition\",\"title\":\"Left at Supervised\"}}"
+  },
+  {
+    "thread_id": "8738f10c-6c26-42f6-8230-d02496fa2118",
+    "sequence": 2,
+    "at": 1798828743146,
+    "payload": "{\"type\":\"thread.access-changed\",\"accessMode\":\"supervised\"}"
+  },
+  {
+    "thread_id": "e25a1929-c9aa-4763-8a46-0819f5fc2c68",
+    "sequence": 1,
+    "at": 1798828743145,
+    "payload": "{\"type\":\"thread.created\",\"thread\":{\"scope\":\"partition\",\"title\":\"Created at Full access\",\"accessMode\":\"auto-accept-edits\"}}"
+  },
+  {
+    "thread_id": "fbb6aef5-2a9d-4fcd-9dc1-04cffbc986d9",
+    "sequence": 1,
+    "at": 1798828743144,
+    "payload": "{\"type\":\"thread.created\",\"thread\":{\"scope\":\"partition\",\"title\":\"Never set\"}}"
+  }
+]

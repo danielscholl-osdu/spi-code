@@ -24,6 +24,7 @@ import {
   permissionDecision,
 } from "./permissions.js";
 
+const modes = ["supervised", "ask-except-edits", "auto-accept-edits"] as const;
 const roots: string[] = [];
 afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
@@ -124,120 +125,109 @@ it.each(Object.entries(PERMISSION_POLICY))(
   "defines the closed table row for %s",
   (kind, expected) => {
     const probe = {
-      read: ["pass", "pass"],
-      write: ["ask", "pass"],
-      shell: ["deny", "deny"],
-      mcp: ["deny", "deny"],
-      url: ["deny", "deny"],
-      memory: ["deny", "deny"],
-      "custom-tool": ["deny", "deny"],
-      hook: ["deny", "deny"],
-      "extension-management": ["deny", "deny"],
-      workflow: ["deny", "deny"],
-      "extension-launch": ["deny", "deny"],
-      "extension-env-access": ["deny", "deny"],
+      read: ["pass", "pass", "pass"],
+      write: ["ask", "pass", "pass"],
+      shell: ["deny", "deny", "deny"],
+      mcp: ["deny", "deny", "deny"],
+      url: ["deny", "deny", "deny"],
+      memory: ["deny", "deny", "deny"],
+      "custom-tool": ["deny", "deny", "deny"],
+      hook: ["deny", "deny", "deny"],
+      "extension-management": ["deny", "deny", "deny"],
+      workflow: ["deny", "deny", "deny"],
+      "extension-launch": ["deny", "deny", "deny"],
+      "extension-env-access": ["deny", "deny", "deny"],
     } as const;
     const row = probe[kind as keyof typeof probe];
-    expect([expected.supervised, expected["auto-accept-edits"]]).toEqual(row);
-    for (const mode of ["supervised", "auto-accept-edits"] as const)
-      expect(permissionDecision(kind, mode)).toBe(row[mode === "supervised" ? 0 : 1]);
+    expect(modes.map((mode) => expected[mode])).toEqual(row);
+    expect(modes.map((mode) => permissionDecision(kind, mode))).toEqual(row);
   },
 );
 
 it.each(["sdk-added-later", "extension-permission-access"])(
   "denies %s when the current SDK does not define it",
   (kind) => {
-    expect(permissionDecision(kind, "supervised")).toBe("deny");
-    expect(permissionDecision(kind, "auto-accept-edits")).toBe("deny");
+    for (const mode of modes) expect(permissionDecision(kind, mode)).toBe("deny");
   },
 );
 
-it.each(["supervised", "auto-accept-edits"] as const)(
-  "applies every SDK kind in %s mode",
-  async (mode) => {
-    const root = realpathSync.native(mkdtempSync(join(tmpdir(), "spi-permission-")));
-    roots.push(root);
-    writeFileSync(join(root, "src.ts"), "before");
-    const requestApproval = vi.fn(async (_request, decision?: boolean) => decision !== false);
-    const events = {
-      requestApproval,
-      thinking() {},
-      delta() {},
-      toolStarted() {},
-      toolFinished() {},
-    };
-    const handler = askingPermission({ tempPath: root, worktreePath: root }, () => events, {
-      mode: () => mode,
+it.each(modes)("applies every SDK kind in %s mode", async (mode) => {
+  const root = realpathSync.native(mkdtempSync(join(tmpdir(), "spi-permission-")));
+  roots.push(root);
+  writeFileSync(join(root, "src.ts"), "before");
+  const requestApproval = vi.fn(async (_request, decision?: boolean) => decision !== false);
+  const events = {
+    requestApproval,
+    thinking() {},
+    delta() {},
+    toolStarted() {},
+    toolFinished() {},
+  };
+  const handler = askingPermission({ tempPath: root, worktreePath: root }, () => events, {
+    mode: () => mode,
+  });
+  for (const kind of Object.keys(PERMISSION_POLICY)) {
+    const probe = request(kind);
+    await handler(probe.kind === "write" ? { ...probe, fileName: join(root, "src.ts") } : probe, {
+      sessionId: "fixture",
     });
-    for (const kind of Object.keys(PERMISSION_POLICY)) {
-      const probe = request(kind);
-      await handler(probe.kind === "write" ? { ...probe, fileName: join(root, "src.ts") } : probe, {
-        sessionId: "fixture",
-      });
-      const expected = permissionDecision(kind, mode);
-      const recorded = requestApproval.mock.calls.at(-1)?.[1];
-      expect(recorded, kind).toBe(
-        kind === "read" || expected === "pass" ? true : expected === "ask" ? undefined : false,
-      );
-    }
-  },
-);
+    const expected = permissionDecision(kind, mode);
+    const recorded = requestApproval.mock.calls.at(-1)?.[1];
+    expect(recorded, kind).toBe(
+      kind === "read" || expected === "pass" ? true : expected === "ask" ? undefined : false,
+    );
+  }
+});
 
-it.each(["supervised", "auto-accept-edits"] as const)(
-  "denies read-only shell requests in %s mode",
-  async (mode) => {
-    const paths = workspace();
-    const shell = {
-      ...(request("shell") as Extract<PermissionRequest, { kind: "shell" }>),
-      readOnly: true,
-    };
-    const requestApproval = vi.fn(async (_request, decision?: boolean) => decision !== false);
-    const events = {
-      requestApproval,
-      thinking() {},
-      delta() {},
-      toolStarted() {},
-      toolFinished() {},
-    };
-    await expect(
-      askingPermission(paths, () => events, { mode: () => mode })(shell, { sessionId: "fixture" }),
-    ).resolves.toEqual({ kind: "reject" });
-    expect(requestApproval.mock.calls.map((call) => call[1])).toEqual([false]);
-  },
-);
+it.each(modes)("denies read-only shell requests in %s mode", async (mode) => {
+  const paths = workspace();
+  const shell = {
+    ...(request("shell") as Extract<PermissionRequest, { kind: "shell" }>),
+    readOnly: true,
+  };
+  const requestApproval = vi.fn(async (_request, decision?: boolean) => decision !== false);
+  const events = {
+    requestApproval,
+    thinking() {},
+    delta() {},
+    toolStarted() {},
+    toolFinished() {},
+  };
+  await expect(
+    askingPermission(paths, () => events, { mode: () => mode })(shell, { sessionId: "fixture" }),
+  ).resolves.toEqual({ kind: "reject" });
+  expect(requestApproval.mock.calls.map((call) => call[1])).toEqual([false]);
+});
 
-it.each(["supervised", "auto-accept-edits"] as const)(
-  "denies bypasses and path grants in %s mode",
-  async (mode) => {
-    const paths = workspace();
-    const requestApproval = vi.fn(async (_request: object, _decision?: boolean) => false);
-    const events = {
-      requestApproval,
-      thinking() {},
-      delta() {},
-      toolStarted() {},
-      toolFinished() {},
-    };
-    const handler = askingPermission(paths, () => events, { mode: () => mode });
-    const write = request("write") as Extract<PermissionRequest, { kind: "write" }>;
-    await expect(
-      handler({ ...write, requestSandboxBypass: true }, { sessionId: "fixture" }),
-    ).resolves.toEqual({ kind: "reject" });
-    await expect(
-      handler(
-        { ...write, sandboxPathGrant: { access: "readWrite", path: "/outside" } },
-        { sessionId: "fixture" },
-      ),
-    ).resolves.toEqual({ kind: "reject" });
-    expect(requestApproval.mock.calls.map((call) => call[1])).toEqual([false, false]);
-    expect(
-      requestApproval.mock.calls.map((call) => (call[0] as { reason?: string }).reason),
-    ).toEqual([
+it.each(modes)("denies bypasses and path grants in %s mode", async (mode) => {
+  const paths = workspace();
+  const requestApproval = vi.fn(async (_request: object, _decision?: boolean) => false);
+  const events = {
+    requestApproval,
+    thinking() {},
+    delta() {},
+    toolStarted() {},
+    toolFinished() {},
+  };
+  const handler = askingPermission(paths, () => events, { mode: () => mode });
+  const write = request("write") as Extract<PermissionRequest, { kind: "write" }>;
+  await expect(
+    handler({ ...write, requestSandboxBypass: true }, { sessionId: "fixture" }),
+  ).resolves.toEqual({ kind: "reject" });
+  await expect(
+    handler(
+      { ...write, sandboxPathGrant: { access: "readWrite", path: "/outside" } },
+      { sessionId: "fixture" },
+    ),
+  ).resolves.toEqual({ kind: "reject" });
+  expect(requestApproval.mock.calls.map((call) => call[1])).toEqual([false, false]);
+  expect(requestApproval.mock.calls.map((call) => (call[0] as { reason?: string }).reason)).toEqual(
+    [
       "Sandbox bypasses and path grants are not allowed.",
       "Sandbox bypasses and path grants are not allowed.",
-    ]);
-  },
-);
+    ],
+  );
+});
 
 it("shows and journals the exact edit path and diff before a supervised approval", async () => {
   const paths = workspace();
@@ -263,7 +253,7 @@ it("shows and journals the exact edit path and diff before a supervised approval
   );
 });
 
-it("refuses a redacted write without applying it", async () => {
+it.each(modes)("refuses a redacted write in %s without applying it", async (mode) => {
   const paths = workspace();
   let applied = false;
   const requestApproval = vi.fn(async (_request: object, decision?: boolean) => decision !== false);
@@ -275,7 +265,7 @@ it("refuses a redacted write without applying it", async () => {
     toolFinished() {},
   };
   const edit = request("write") as Extract<PermissionRequest, { kind: "write" }>;
-  const result = await askingPermission(paths, () => events, { mode: () => "auto-accept-edits" })(
+  const result = await askingPermission(paths, () => events, { mode: () => mode })(
     {
       ...edit,
       fileName: join(paths.worktreePath, "src.ts"),
@@ -292,7 +282,6 @@ it("refuses a redacted write without applying it", async () => {
   expect(requestApproval.mock.calls[0]?.[1]).toBe(false);
 });
 
-const modes = ["supervised", "auto-accept-edits"] as const;
 const boundaryRows = [
   {
     name: "the clone's .git",
@@ -626,9 +615,9 @@ it.each(boundaryRows.flatMap((row) => modes.map((mode) => ({ ...row, mode }))))(
   },
 );
 
-it.each([true, false])(
-  "says an Asking thread cannot edit, whatever the path, with the gate denying: %s",
-  async (gateDenied) => {
+it.each(modes.flatMap((mode) => [true, false].map((gateDenied) => ({ mode, gateDenied }))))(
+  "denies an edit without a branch in $mode with the proof gate denying: $gateDenied",
+  async ({ mode, gateDenied }) => {
     const { worktreePath, ...asking } = workspace();
     const requestApproval = vi.fn(
       async (_request: object, decision?: boolean) => decision === true,
@@ -642,9 +631,12 @@ it.each([true, false])(
     };
     const edit = { ...request("write"), fileName: join(worktreePath, "src.ts") };
     expect(
-      await askingPermission(asking, () => events, { gateDenied })(edit as PermissionRequest, {
-        sessionId: "fixture",
-      }),
+      await askingPermission(asking, () => events, { gateDenied, mode: () => mode })(
+        edit as PermissionRequest,
+        {
+          sessionId: "fixture",
+        },
+      ),
     ).toEqual({ kind: "reject" });
     expect(requestApproval).toHaveBeenCalledWith(
       expect.objectContaining({ reason: "This thread is Asking and cannot edit files." }),
@@ -768,7 +760,7 @@ it.each(modes)("denies an empty write in %s mode", async (mode) => {
   );
 });
 
-it("asks for a managed write in Auto-accept edits mode", async () => {
+it.each(modes)("asks for a managed write in %s", async (mode) => {
   const paths = workspace();
   const requestApproval = vi.fn(async () => true);
   const events = {
@@ -778,7 +770,7 @@ it("asks for a managed write in Auto-accept edits mode", async () => {
     toolStarted() {},
     toolFinished() {},
   };
-  await askingPermission(paths, () => events, { mode: () => "auto-accept-edits" })(
+  await askingPermission(paths, () => events, { mode: () => mode })(
     {
       ...(request("write") as Extract<PermissionRequest, { kind: "write" }>),
       fileName: join(paths.worktreePath, "src.ts"),
@@ -869,7 +861,7 @@ it("denies an unknown kind with a visible reason", async () => {
   ]);
 });
 
-it.each(["supervised", "auto-accept-edits"] as const)(
+it.each(modes)(
   "denies commands with their exact text and a visible reason in %s mode",
   async (mode: AccessMode) => {
     const paths = workspace();

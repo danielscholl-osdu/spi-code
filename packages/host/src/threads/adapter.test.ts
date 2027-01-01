@@ -1389,6 +1389,63 @@ async function connect(
   };
 }
 
+it.each([undefined, "supervised", "ask-except-edits", "auto-accept-edits"] as const)(
+  "starts at %s with the chosen level in the reply, journals it, and replays it after restart",
+  async (accessMode) => {
+    const { runtime } = recordedRuntime();
+    const port = await connect(runtime);
+    const started = await port.response(
+      port.dispatch("thread.start", {
+        scope: "partition",
+        ...(accessMode === undefined ? {} : { accessMode }),
+      }),
+    );
+    if (started.type !== "thread.started") throw new Error("Missing thread");
+    const { threadId, thread } = started.payload;
+    const twoRows = accessMode === "ask-except-edits";
+    expect(thread.thread.accessMode).toBe(accessMode);
+    expect(thread).toMatchObject({ sequence: twoRows ? 2 : 1, unread: false, status: "Open" });
+    const rows = database
+      .prepare(
+        "SELECT sequence, payload FROM thread_engine_journal WHERE thread_id = ? ORDER BY sequence",
+      )
+      .all(threadId)
+      .map(({ sequence, payload }) => ({ sequence, event: JSON.parse(String(payload)) }));
+    expect(rows).toEqual([
+      {
+        sequence: 1,
+        event: {
+          type: "thread.created",
+          thread: {
+            scope: "partition",
+            ...(accessMode === undefined || twoRows ? {} : { accessMode }),
+          },
+        },
+      },
+      ...(twoRows ? [{ sequence: 2, event: { type: "thread.access-changed", accessMode } }] : []),
+    ]);
+    await port.host.stop();
+    const reopened = await connect(
+      recordedRuntime().runtime,
+      threadId,
+      undefined,
+      undefined,
+      false,
+    );
+    expect(await reopened.response(reopened.dispatch("threads.list", {}))).toMatchObject({
+      type: "threads.result",
+      payload: { threads: expect.arrayContaining([thread]) },
+    });
+    reopened.dispatch("thread.subscribe", { threadId, fromSequence: 0 });
+    const events = await reopened.waitForOutput(() =>
+      reopened.events().length === rows.length ? reopened.events() : undefined,
+    );
+    expect(events.map(({ sequence, type }) => ({ sequence, type }))).toEqual(
+      rows.map(({ sequence, event }) => ({ sequence, type: event.type })),
+    );
+  },
+);
+
 it("reads and keeps updating a thread whose title redaction lengthened, from an older journal too", async () => {
   const { runtime } = recordedRuntime();
   const first = await connect(runtime);
@@ -3223,7 +3280,7 @@ it("routes one edit approval to only its thread turn", async () => {
     open,
   } = recordedRuntime("approval-route");
   if (!session) throw new Error("Incomplete recording");
-  const port = await connect(runtime, undefined, undefined, undefined, true, true);
+  const port = await connect(runtime, undefined, undefined, undefined, true, true, "supervised");
   const send = port.send({ prompt: "Edit" });
   await port.waitForSend(session, send);
   expect(session.send).toHaveBeenCalledOnce();
@@ -4259,7 +4316,8 @@ describe("a thread that starts its branch from Asking", () => {
   const permit = (open: Open, session: RecordedSession) => {
     const handler = open.mock.calls.at(-1)?.[1].onPermissionRequest;
     if (!handler) throw new Error("No permission handler");
-    return (asked: Parameters<typeof handler>[0]) => handler(asked, { sessionId: session.id });
+    return (asked: Parameters<typeof handler>[0], check?: Parameters<typeof handler>[2]) =>
+      handler(asked, { sessionId: session.id }, check);
   };
   const files = () => {
     for (const path of [join(clone().cwd, ".git"), landed().worktree])
@@ -4455,7 +4513,7 @@ describe("a thread that starts its branch from Asking", () => {
       if (!reached) throw new Error("No route");
       const { port, open, session: branch } = reached;
       const asks = permit(open, branch);
-      const choose = (accessMode: "supervised" | "auto-accept-edits") =>
+      const choose = (accessMode: AccessMode) =>
         port.response(port.dispatch("thread.access", { threadId: port.threadId, accessMode }));
       const waiting = async (count: number) =>
         port.waitForOutput(() => {
@@ -4488,7 +4546,7 @@ describe("a thread that starts its branch from Asking", () => {
       const second = asks(request.write(edit));
       void Promise.resolve(second).then(settled);
       await waiting(2);
-      await choose("auto-accept-edits");
+      await choose("ask-except-edits");
       expect(settled).not.toHaveBeenCalled();
       await decide(false, 2);
       await expect(second).resolves.toEqual({ kind: "reject" });
@@ -4500,7 +4558,7 @@ describe("a thread that starts its branch from Asking", () => {
     },
   );
 
-  it("asks for the next edit once Supervised is on, in the turn that runs, and still does after a restart", async () => {
+  it("applies the latest level to an edit at sandbox confirmation and keeps it after restart", async () => {
     workspaces();
     const { edit } = files();
     const { runtime, sessions, open } = recordedRuntime("worktree");
@@ -4508,14 +4566,22 @@ describe("a thread that starts its branch from Asking", () => {
     await land(port);
     const branch = session(sessions, 0);
     await turn(port, branch, "Fix it");
-    await expect(permit(open, branch)(request.write(edit))).resolves.toEqual({
-      kind: "approve-once",
-    });
-    await expect(
-      port.response(
-        port.dispatch("thread.access", { threadId: port.threadId, accessMode: "supervised" }),
-      ),
-    ).resolves.toMatchObject({ type: "thread.access-changed" });
+    const askEdit = permit(open, branch);
+    const choose = (accessMode: AccessMode) =>
+      port.response(port.dispatch("thread.access", { threadId: port.threadId, accessMode }));
+    const passThenChange = async (next: AccessMode) => {
+      const onConfirmed = vi.fn<(confirm: () => boolean | "decide again") => void>();
+      await expect(
+        askEdit(request.write(edit), { signal: new AbortController().signal, onConfirmed }),
+      ).resolves.toEqual({ kind: "approve-once" });
+      await expect(choose(next)).resolves.toMatchObject({ type: "thread.access-changed" });
+      return onConfirmed.mock.calls[0]?.[0]();
+    };
+
+    expect(await passThenChange("ask-except-edits")).toBe(true);
+    expect(await passThenChange("auto-accept-edits")).toBe(true);
+    await choose("ask-except-edits");
+    expect(await passThenChange("supervised")).toBe("decide again");
     void permit(open, branch)(request.write(edit));
     await port.waitForEvent(
       (event) => event.type === "approval.requested" && event.asked === true && !!event.diff,
@@ -4552,9 +4618,12 @@ describe("a thread that starts its branch from Asking", () => {
   it("removes the worktree when the turn was stopped while its branch was starting", async () => {
     const { runtime, sessions, open } = recordedRuntime("asking");
     const { land } = workspaces();
+    const { edit } = files();
+    const started = barrier();
     const undo = vi.fn(async () => {});
     const landing = barrier();
     land.mockImplementation(async () => {
+      started.release();
       await landing.promise;
       return { ok: true, landsIn: landed(), undo };
     });
@@ -4566,9 +4635,21 @@ describe("a thread that starts its branch from Asking", () => {
     await port.waitForSend(sessions[0], sent);
     sessions[0]?.begin("asking");
     const tool = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "start_branch");
-    const result = tool?.handler?.({ base: "main" }, {} as never);
-    await port.response(port.dispatch("thread.stop", { threadId: port.threadId }));
-    landing.release();
+    if (!tool?.handler) throw new Error("start_branch was not offered");
+    const result = tool.handler({ base: "main" }, {} as never);
+    await started.promise;
+    const permission = permit(open, session(sessions, 0));
+    try {
+      await expect(permission(request.write(edit))).resolves.toEqual({ kind: "reject" });
+      await port.waitForEvent(
+        (event) =>
+          event.type === "approval.requested" &&
+          event.reason === "This thread is Asking and cannot edit files.",
+      );
+    } finally {
+      await port.response(port.dispatch("thread.stop", { threadId: port.threadId }));
+      landing.release();
+    }
     await result;
     expect(undo).toHaveBeenCalledOnce();
     expect(port.events().some(({ type }) => type === "thread.landed")).toBe(false);
@@ -4628,8 +4709,10 @@ describe("a thread that starts its branch from Asking", () => {
     const setup = async (
       target: "asking" | "fork-main" | "upstream",
       status = " M src/app.ts\0",
+      accessMode?: AccessMode,
     ) => {
       workspaces();
+      const { edit: path } = files();
       const { runtime, sessions, open } = recordedRuntime("publication");
       const session = sessions[0];
       if (!session) throw new Error("Incomplete recording");
@@ -4711,7 +4794,10 @@ describe("a thread that starts its branch from Asking", () => {
           },
         },
       });
-      const id = host.engine.create({ scope: "partition" });
+      const id = host.engine.create({
+        scope: "partition",
+        ...(accessMode === undefined ? {} : { accessMode }),
+      });
       if (target !== "asking") host.engine.land(id, { ...landed(), target });
       let invocations = 0;
       return {
@@ -4730,20 +4816,25 @@ describe("a thread that starts its branch from Asking", () => {
           const running = host.engine.send(id, { prompt: "Finish and publish" });
           await session.waitForSend(1, AbortSignal.timeout(WAIT_TIMEOUT_MS));
           session.begin("work");
-          const handler = open.mock.calls[0]?.[1].tools?.find(
-            ({ name }) => name === "open_request",
-          )?.handler;
-          if (!handler) throw new Error("open_request was not offered");
+          const invoke = async (name: string, args: object) => {
+            const handler = open.mock.calls[0]?.[1].tools?.find(
+              ({ name: tool }) => tool === name,
+            )?.handler;
+            if (!handler) throw new Error(`${name} was not offered`);
+            return handler(args, {
+              sessionId: session.id,
+              toolCallId: String(++invocations),
+              toolName: name,
+              arguments: args,
+            });
+          };
           return {
             async call() {
-              const result = await handler(details, {
-                sessionId: session.id,
-                toolCallId: String(++invocations),
-                toolName: "open_request",
-                arguments: details,
-              });
+              const result = await invoke("open_request", details);
               return typeof result === "string" ? JSON.parse(result) : result;
             },
+            shell: (command: string) => invoke("shell", { command }).then(answer),
+            edit: () => permit(open, session)(request.write(path)),
             loseSandbox() {
               session.sandboxState = { kind: "not-confined", reason: "preflight-failed" };
             },
@@ -4755,6 +4846,77 @@ describe("a thread that starts its branch from Asking", () => {
         },
       };
     };
+
+    it.each([
+      { accessMode: "supervised", editAsks: true, hostAsks: true },
+      { accessMode: "ask-except-edits", editAsks: false, hostAsks: true },
+      { accessMode: "auto-accept-edits", editAsks: false, hostAsks: false },
+      { accessMode: undefined, editAsks: false, hostAsks: false },
+    ] as const)(
+      "runs the edit, shell and open_request gates with access $accessMode",
+      async ({ accessMode, editAsks, hostAsks }) => {
+        using start = vi
+          .spyOn(SpiJobs.prototype, "start")
+          .mockResolvedValue({ jobId: "fixture", state: "running" });
+        const { host, id, push, turn } = await setup("fork-main", undefined, accessMode);
+        try {
+          const active = await turn();
+          const throughGate = async <T>(
+            kind: string,
+            asks: boolean,
+            call: () => Promise<T> | T,
+            beforeApproval?: () => void,
+          ) => {
+            const cursor = host.engine.read(id).sequence;
+            const approvals = () =>
+              host.engine
+                .eventsSince(id, cursor)
+                .filter((event) => event.type === "approval.requested" && event.asked === true);
+            let finished = false;
+            const result = Promise.resolve()
+              .then(call)
+              .finally(() => {
+                finished = true;
+              });
+            void result.catch(() => {});
+            await vi.waitFor(() => expect(finished || approvals().length > 0).toBe(true));
+            const requests = approvals();
+            expect(requests).toHaveLength(asks ? 1 : 0);
+            const [approval] = requests;
+            if (approval?.type === "approval.requested") {
+              expect(approval.kind).toBe(kind);
+              beforeApproval?.();
+              expect(
+                host.engine.decideApproval(id, approval.turnId, approval.approvalId, true),
+              ).toBe(true);
+            }
+            return result;
+          };
+
+          expect(await throughGate("write", editAsks, active.edit)).toEqual({
+            kind: "approve-once",
+          });
+          expect(
+            await throughGate(
+              "custom-tool",
+              hostAsks,
+              () => active.shell("fixture-command"),
+              () => expect(start).not.toHaveBeenCalled(),
+            ),
+          ).toMatchObject({ jobId: "fixture" });
+          expect(start).toHaveBeenCalledOnce();
+          expect(
+            await throughGate("publication", hostAsks, active.call, () =>
+              expect(push).not.toHaveBeenCalled(),
+            ),
+          ).toMatchObject({ outcome: "published", request: { url: github } });
+          expect(push).toHaveBeenCalledOnce();
+          await active.finish();
+        } finally {
+          await host.stop();
+        }
+      },
+    );
 
     it.each([
       ["fork-main", "gh", "pr", "main", "origin", "--body", github],
@@ -4871,12 +5033,11 @@ describe("a thread that starts its branch from Asking", () => {
       }
     });
 
-    it("gates publication on the next approval when Supervised is turned on during the turn", async () => {
+    it("reads each publication level during the same turn and keeps a raised approval pending", async () => {
       const { host, id, calls, turn, edit } = await setup("fork-main");
       try {
         const active = await turn();
-        host.engine.setAccess(id, "supervised");
-        async function decide(accepted: boolean) {
+        async function decide(accepted: boolean, changeWhileWaiting = false) {
           const waiting = new Promise<Extract<ThreadWireEvent, { type: "approval.requested" }>>(
             (resolve) => {
               const stop = host.engine.subscribe(id, host.engine.read(id).sequence, {
@@ -4899,6 +5060,8 @@ describe("a thread that starts its branch from Asking", () => {
             }),
           ]);
           expect(approval).toMatchObject({ kind: "publication", asked: true });
+          if (changeWhileWaiting) host.engine.setAccess(id, "auto-accept-edits");
+          expect(host.engine.read(id).status).toBe("Waiting on you");
           expect(await active.call()).toMatchObject({
             outcome: "failed",
             reason: expect.stringContaining("busy with another change"),
@@ -4910,10 +5073,15 @@ describe("a thread that starts its branch from Asking", () => {
           ).toBe(true);
           return pending;
         }
-        expect(await decide(false)).toMatchObject({
+        host.engine.setAccess(id, "ask-except-edits");
+        expect(await decide(false, true)).toMatchObject({
           outcome: "refused",
           reason: expect.stringContaining("approve"),
         });
+        expect(await active.call()).toMatchObject({ outcome: "published" });
+        calls.length = 0;
+        edit(" M src/app.ts\0");
+        host.engine.setAccess(id, "supervised");
         expect(await decide(true)).toMatchObject({
           outcome: "refused",
           reason: expect.stringContaining(".github/"),
@@ -5096,7 +5264,8 @@ describe("a thread that starts its branch from Asking", () => {
   });
 
   it("discards an unpushed branch back to Asking and refuses once it was pushed", async () => {
-    const { runtime } = recordedRuntime();
+    const { runtime, sessions, open } = recordedRuntime("after-discard");
+    const { edit } = files();
     const { rollback } = workspaces();
     const port = await ask(runtime);
     const { threadId } = port;
@@ -5108,6 +5277,16 @@ describe("a thread that starts its branch from Asking", () => {
     expect(await discard()).toMatchObject({
       payload: { discarded: { outcome: "discarded", branch: landed().branch } },
     });
+    const asking = session(sessions, 0);
+    const sent = await turn(port, asking, "Read the code");
+    await expect(permit(open, asking)(request.write(edit))).resolves.toEqual({ kind: "reject" });
+    await port.waitForEvent(
+      (event) =>
+        event.type === "approval.requested" &&
+        event.reason === "This thread is Asking and cannot edit files.",
+    );
+    asking.finish("turn-1");
+    await port.response(sent);
     await port.response(
       port.dispatch("thread.land", { threadId, landsIn: { target: "fork-main" } }),
     );
@@ -5201,10 +5380,9 @@ it.each([
   ["program", undefined, false],
   ["program", "supervised", true],
   ["partition", undefined, false],
-  ["partition", "auto-accept-edits", false],
-  ["partition", "supervised", true],
+  ["program", "ask-except-edits", true],
 ] as const)(
-  "asks for a command in %s only when Supervised was chosen (%s)",
+  "asks for a command in %s according to the level (%s)",
   async (scope, accessMode, asks) => {
     using _prepare = vi.spyOn(ScopeWorkspaces.prototype, "prepareThread").mockResolvedValue({
       ok: false,
@@ -5233,7 +5411,8 @@ it.each([
     await port.waitForSend(session, sent);
     session.begin("shell-approval");
     const shell = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "shell");
-    if (!shell?.handler) throw new Error("Missing shell tool");
+    const handler = shell?.handler;
+    if (!handler) throw new Error("Missing shell tool");
     const args = { command: "spi status --json" };
     const invocation = {
       sessionId: session.id,
@@ -5241,7 +5420,11 @@ it.each([
       toolName: "shell",
       arguments: args,
     };
-    const called = Promise.resolve(shell.handler(args, invocation)).then(answer);
+    const call = (callId: string) =>
+      Promise.resolve(handler(args, { ...invocation, toolCallId: callId })).then(answer);
+    const called = call("first");
+    const choose = (accessMode: AccessMode) =>
+      port.response(port.dispatch("thread.access", { threadId, accessMode }));
     if (asks) {
       const request = await port.waitForEvent(({ type }) => type === "approval.requested");
       if (request.type !== "approval.requested") throw new Error("Missing command approval");
@@ -5250,6 +5433,23 @@ it.each([
         asked: true,
         detail: `run \`spi status --json\` in ${realpathSync(join(root, "thread-temp", threadId))}`,
       });
+      if (accessMode === "ask-except-edits") {
+        await choose("auto-accept-edits");
+        expect(await port.response(port.dispatch("threads.list", {}))).toMatchObject({
+          payload: {
+            threads: expect.arrayContaining([
+              {
+                ...created.payload.thread,
+                status: "Waiting on you",
+                sequence: expect.any(Number),
+                updatedAt: expect.any(Number),
+                activeAt: expect.any(Number),
+                thread: { ...created.payload.thread.thread, accessMode: "auto-accept-edits" },
+              },
+            ]),
+          },
+        });
+      }
       expect(start).not.toHaveBeenCalled();
       await port.response(
         port.dispatch("thread.approval", {
@@ -5270,6 +5470,28 @@ it.each([
     expect(port.events().filter((event) => event.type === "approval.requested")).toHaveLength(
       asks ? 1 : 0,
     );
+    if (accessMode === "ask-except-edits") {
+      await expect(call("now-full")).resolves.toMatchObject({ jobId: "fixture" });
+      expect(start).toHaveBeenCalledTimes(2);
+      await choose("ask-except-edits");
+      const next = call("middle-again");
+      const waiting = await port.waitForOutput(() => {
+        const approvals = port.events().filter(({ type }) => type === "approval.requested");
+        return approvals.length === 2 ? approvals.at(-1) : undefined;
+      });
+      if (waiting.type !== "approval.requested") throw new Error("Missing command approval");
+      expect(start).toHaveBeenCalledTimes(2);
+      await port.response(
+        port.dispatch("thread.approval", {
+          threadId,
+          turnId: waiting.turnId,
+          approvalId: waiting.approvalId,
+          approved: true,
+        }),
+      );
+      await expect(next).resolves.toMatchObject({ jobId: "fixture" });
+      expect(start).toHaveBeenCalledTimes(3);
+    }
     session.finish("shell-approval");
     await expect(port.response(sent)).resolves.toMatchObject({ payload: { outcome: "completed" } });
   },

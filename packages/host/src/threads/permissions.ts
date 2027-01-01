@@ -19,18 +19,30 @@ export type PermissionDecision = "pass" | "ask" | "deny";
 type PermissionKind = PermissionRequest["kind"];
 
 export const PERMISSION_POLICY = Object.freeze({
-  read: { supervised: "pass", "auto-accept-edits": "pass" },
-  write: { supervised: "ask", "auto-accept-edits": "pass" },
-  shell: { supervised: "deny", "auto-accept-edits": "deny" },
-  mcp: { supervised: "deny", "auto-accept-edits": "deny" },
-  url: { supervised: "deny", "auto-accept-edits": "deny" },
-  memory: { supervised: "deny", "auto-accept-edits": "deny" },
-  "custom-tool": { supervised: "deny", "auto-accept-edits": "deny" },
-  hook: { supervised: "deny", "auto-accept-edits": "deny" },
-  "extension-management": { supervised: "deny", "auto-accept-edits": "deny" },
-  workflow: { supervised: "deny", "auto-accept-edits": "deny" },
-  "extension-launch": { supervised: "deny", "auto-accept-edits": "deny" },
-  "extension-env-access": { supervised: "deny", "auto-accept-edits": "deny" },
+  read: { supervised: "pass", "ask-except-edits": "pass", "auto-accept-edits": "pass" },
+  write: { supervised: "ask", "ask-except-edits": "pass", "auto-accept-edits": "pass" },
+  shell: { supervised: "deny", "ask-except-edits": "deny", "auto-accept-edits": "deny" },
+  mcp: { supervised: "deny", "ask-except-edits": "deny", "auto-accept-edits": "deny" },
+  url: { supervised: "deny", "ask-except-edits": "deny", "auto-accept-edits": "deny" },
+  memory: { supervised: "deny", "ask-except-edits": "deny", "auto-accept-edits": "deny" },
+  "custom-tool": { supervised: "deny", "ask-except-edits": "deny", "auto-accept-edits": "deny" },
+  hook: { supervised: "deny", "ask-except-edits": "deny", "auto-accept-edits": "deny" },
+  "extension-management": {
+    supervised: "deny",
+    "ask-except-edits": "deny",
+    "auto-accept-edits": "deny",
+  },
+  workflow: { supervised: "deny", "ask-except-edits": "deny", "auto-accept-edits": "deny" },
+  "extension-launch": {
+    supervised: "deny",
+    "ask-except-edits": "deny",
+    "auto-accept-edits": "deny",
+  },
+  "extension-env-access": {
+    supervised: "deny",
+    "ask-except-edits": "deny",
+    "auto-accept-edits": "deny",
+  },
 } satisfies Record<PermissionKind, Record<AccessMode, PermissionDecision>>);
 
 export function permissionDecision(kind: string, mode: AccessMode): PermissionDecision {

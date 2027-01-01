@@ -101,7 +101,7 @@ export function scopeInstructions(
   );
   const publication =
     tools.some(({ name }) => name === OPEN_REQUEST) && branch
-      ? ` When the work is done, you may call ${OPEN_REQUEST} with a commit message, title and body to publish this branch. Skip it if the operator asked you to leave the branch unpublished. Supervised asks the operator before publishing. Leave .github/ changes for the operator to send from the changes bar.`
+      ? ` When the work is done, you may call ${OPEN_REQUEST} with a commit message, title and body to publish this branch. Skip it if the operator asked you to leave the branch unpublished. Supervised and Auto-accept edits ask the operator before publishing. Leave .github/ changes for the operator to send from the changes bar.`
       : " The operator publishes from the changes bar above the composer.";
   const starts = tools.some(({ name }) => name === START_BRANCH);
   const authority =

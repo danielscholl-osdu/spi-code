@@ -135,13 +135,13 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 | Action | Who does it | Control |
 |---|---|---|
 | Read files, search code | Copilot, with `view`, `glob` and `grep`, once the thread has a clone | The sandbox's read paths; no prompt |
-| Edit a file | Copilot, with `create`, `edit` and `apply_patch`, once the thread has a worktree | Passes on the branch; asks with Supervised on |
+| Edit a file | Copilot, with `create`, `edit` and `apply_patch`, once the thread has a worktree | Supervised asks before each edit. The other levels pass edits on the branch |
 | Start the branch, or start it again elsewhere | Copilot, with `start_branch` | Takes one of the scope's bases and no repository, ref or target. Refused after the first push, and while the branch holds any change. It sends nothing |
 | Read GitHub or GitLab | The host, through SPI tools and `read_run_log` | Typed read tools |
 | Read or wait for pull request checks | The host, through `gh` | The thread's GitHub pull request or a named pull request in the fleet |
-| Commit, push, open a request | The host's own git, gh and glab | The operator presses the changes bar. Copilot uses `open_request` in its running turn. Supervised asks for approval |
+| Commit, push, open a request | The host's own git, gh and glab | The operator presses the changes bar. Copilot uses `open_request` in its running turn. Supervised and Auto-accept edits ask for approval |
 | A program operation | The host | A typed tool that raises a card the operator decides |
-| Run a command | The host, through `shell`, signed in as the operator | Asks when the operator turned Supervised on |
+| Run a command | The host, through `shell`, signed in as the operator | Supervised and Auto-accept edits ask before each command |
 | Read a job | The host, through `job_status` | Scoped to this thread |
 | Keep a plan | Copilot, through `update_plan` | Read tier; nothing leaves the thread |
 | Use the SDK's built-in shell | Nobody | Refused in every mode |
@@ -157,7 +157,7 @@ The sweep often says only that a run failed. `read_run_log` lets Copilot read th
 - Sign-ins are the operator's. Copilot never signs in and never puts a credential on a command line. When a command fails because the operator is not signed in, the error reaches Copilot as it is, and Copilot names the sign-in to run. No guard stops a login command; the `ask-first` guide holds the rule.
 - A command shows word for word in its approval, its row, the journal and the ledger, so what the operator approves is what runs. Nothing in it is masked, and its spaces and lines are kept. Where only one line fits, it is cut off with "…".
 - A command runs in the thread's worktree. A thread with no branch has a scratch folder of its own in SPI Code's data folder, so a command there never starts in the shared clone.
-- No command is refused. What Copilot leaves alone until asked is in the `ask-first` guide, and Supervised puts each command and its folder to the operator before it runs. A declined command runs nothing.
+- No command is refused. What Copilot leaves alone until asked is in the `ask-first` guide, and Supervised and Auto-accept edits put each command and its folder to the operator before it runs. A declined command runs nothing.
 - One command runs per thread. Another waits its turn as a queued job with its own row, and Stop there cancels it before it runs. Commands run in the order they were asked for, also when an earlier one still waits for its folder or its approval. The same command asked for again in one turn, before the first has ended, is the same job. A check wait is not a command: it runs beside one, and beside a wait on another pull request or head.
 - A call waits about 20 seconds, queued time included. A command that ends in that time returns its result in the call. A longer one returns its job id and keeps running or waiting. `job_status` gives a job's state and elapsed time, along with its exit code and result when it ends. On an unfinished job it also waits about 20 seconds for the end.
 - The result is JSON when the command prints JSON of at most 64 KB, or the last 16 KB each of stdout and stderr. A command that writes more than 64 MB to either is ended. The limit counts what the command wrote, before redaction.
@@ -224,10 +224,10 @@ Copilot's file tools run inside the Copilot SDK's sandbox, set through the sessi
 
 ## Approvals and access
 
-- A thread runs at one of two levels. Full access is where every thread starts: an edit in the worktree, a command and `open_request` pass without asking, and the changes bar, the side panel and the command rows show what was done. Supervised asks before each of them. At either level, an edit in a thread with no branch is refused.
-- The composer's access control names the level in every scope, All services included, and its menu says what each level lets Copilot do there. The level belongs to the thread and holds in a running turn. A change leaves one line in the timeline.
-- An edit the sandbox has not yet confirmed asks, and an edit already waiting still waits, whatever the mode.
-- Supervised asks before `open_request` sends the branch. At Full access, it commits and pushes only the thread's branch and opens or updates its request. Merges stay with the operator.
+- Full access is the default in every scope. An edit in the worktree, a command and `open_request` pass without asking. Auto-accept edits passes edits in the worktree and asks before each command and pull request. Supervised asks before each edit, command and pull request. A thread with no branch cannot edit at any level.
+- The composer's access menu offers Supervised, Auto-accept edits and Full access, in that order. All services offers Supervised and Full access. A draft on Auto-accept edits shows Supervised in All services and returns to Auto-accept edits when moved back. A thread started that way in All services uses Supervised.
+- A change in a running turn applies to the next request and leaves a line in the timeline after the first message. A request already waiting still waits. An edit passed by the host that the sandbox has yet to confirm asks if the level now requires approval for edits.
+- `open_request` commits and pushes only the thread's branch and opens or updates its request. Merges stay with the operator.
 - An approval names the act as a question with its target linked, the facts the host bound, Decline and a button that names the act. An edit's approval shows its diff.
 - Enter alone never approves. A message sent while an approval or card waits declines it and redirects Copilot, and the composer's placeholder says "Send to decline and redirect".
 - The host checks the bound facts again on approval, before anything is sent. A merge is never sent twice: after an interruption its outcome comes from a lookup.

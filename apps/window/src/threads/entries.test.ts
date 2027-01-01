@@ -330,16 +330,30 @@ it("says an edit a restart cut off was not applied", () => {
   );
 });
 
-it("says when the operator changed the access level", () => {
+it.each([
+  [
+    created,
+    "Auto-accept edits. Edits don't ask. Copilot asks before each command and pull request.",
+  ],
+  [
+    { ...created, thread: { scope: "program" } } as const,
+    "Supervised. Copilot asks before each command.",
+  ],
+] as const)("draws access changes after a message in $0.thread.scope", (createdEvent, middle) => {
+  const starting = event("u1", { type: "thread.access-changed", accessMode: "ask-except-edits" });
   expect(
     receipts([
-      created,
-      event("u1", { type: "thread.access-changed", accessMode: "supervised" }),
+      createdEvent,
+      starting,
+      sent("m1", { prompt: "Check it" }),
       event("u1", { type: "thread.access-changed", accessMode: "auto-accept-edits" }),
+      event("u1", { type: "thread.access-changed", accessMode: "ask-except-edits" }),
     ]),
   ).toEqual([
-    "You chose Supervised. Copilot asks before each edit, command and pull request.",
-    "You chose Full access. Copilot edits, runs commands and opens pull requests without asking.",
+    createdEvent.thread.scope === "program"
+      ? "You chose Full access. Copilot runs commands without asking."
+      : "You chose Full access. Copilot edits, runs commands and opens pull requests without asking.",
+    `You chose ${middle}`,
   ]);
 });
 

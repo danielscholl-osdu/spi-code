@@ -260,6 +260,7 @@ export function threadEntries(
   const sentAt = new Map<string, number>();
   const asked = new Map<string, ModelChoice>();
   let scope = options.scope;
+  let hasMessage = false;
   let shownAsk = "";
   let shownRan: string | undefined;
   let lastPrompt: string | undefined;
@@ -368,6 +369,7 @@ export function threadEntries(
         put(pushReceipt(event));
         break;
       case "thread.access-changed": {
+        if (!hasMessage) break;
         const level = accessLevel(scope ?? PROGRAM, event.accessMode);
         put({
           kind: "receipt",
@@ -389,6 +391,7 @@ export function threadEntries(
         });
         break;
       case "message.sent": {
+        hasMessage = true;
         const { model, reasoningEffort: effort, fusionTier } = event.message;
         asked.set(event.messageId, {
           model: model ?? "auto",
