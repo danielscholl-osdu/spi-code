@@ -187,7 +187,8 @@ export function rowStatus(tool: Tool, input: ReadinessInput): RowStatus {
     };
   }
   if (progress?.state === "failed" && id !== "glab" && !otherRunning) {
-    action = action && { label: "Try again", primary: true };
+    // Authorize opens a link rather than signing in, so it keeps its own name.
+    if (action && tool.action !== "authorize") action = { label: "Try again", primary: true };
     return { ...base, tone: "failure", text: signinFailure(progress), action, alert: true };
   }
   if (otherRunning && other && !requested && tool.state !== "ready") {

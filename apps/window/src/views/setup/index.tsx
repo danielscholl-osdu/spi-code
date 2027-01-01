@@ -247,6 +247,59 @@ function GlabSignin({ busy, progress }: { busy: boolean; progress: Progress }) {
   );
 }
 
+/** The way in when GitHub's authorization link fails: an SSO session, then a new gh sign-in. */
+function SsoHint({ sso, busy }: { sso: NonNullable<Tool["sso"]>; busy: boolean }) {
+  const [error, setError] = useState("");
+  async function attempt(run: () => Promise<boolean>, failed: string) {
+    setError("");
+    try {
+      if (!(await run())) setError(failed);
+    } catch {
+      setError(failed);
+    }
+  }
+  return (
+    <>
+      <p className="readiness-hint">
+        Link didn't work?{" "}
+        <button
+          type="button"
+          className="readiness-link"
+          disabled={busy}
+          onClick={() =>
+            attempt(
+              () => window.spi.openExternal(sso.url),
+              "Could not open github.com in your browser.",
+            )
+          }
+        >
+          Open {sso.owner} SSO ↗
+        </button>
+        , then{" "}
+        <button
+          type="button"
+          className="readiness-link"
+          disabled={busy}
+          onClick={() =>
+            attempt(async () => {
+              await watchStore.getState().requestSetup("setup.signin", "gh");
+              return true;
+            }, SETUP_UNSENT)
+          }
+        >
+          sign in again
+        </button>
+        . Use gh's GitHub account.
+      </p>
+      {error && (
+        <p className="readiness-hint readiness-hint-error" role="alert">
+          {error}
+        </p>
+      )}
+    </>
+  );
+}
+
 function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
   const epoch = useStore(watchStore, (state) => state.epoch);
   const requestId = useStore(watchStore, (state) =>
@@ -365,6 +418,9 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
           {tool.version && <span className="readiness-version">{tool.version}</span>}
         </div>
         <Line tone={line.tone} text={line.text} alert={line.alert} />
+        {tool.sso && status.action && !running && (
+          <SsoHint sso={tool.sso} busy={requestId !== undefined} />
+        )}
         {deviceCode && (
           <DeviceCode
             key={deviceCode.requestId}

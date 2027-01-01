@@ -7,17 +7,23 @@ export type ProgramAccess =
   | { state: "ready" }
   | { state: "unchecked" }
   | { state: "signed-out"; action: "signin"; reason: string }
-  | { state: "sso-required"; action: "authorize"; reason: string; authorizeUrl: string }
+  | {
+      state: "sso-required";
+      action: "authorize";
+      reason: string;
+      authorizeUrl: string;
+      sso: { owner: string; url: string };
+    }
   | { state: "no-access"; action: "signin"; reason: string };
 
 const unchecked = { state: "unchecked" } as const;
 
-function authorizeUrl(header: string, owner: string): string {
+function authorizeUrl(header: string, ssoUrl: string): string {
   const value = /;\s*url=([^;\s]+)/i.exec(header)?.[1];
   const url = value && URL.parse(value);
   if (url && url.origin === "https://github.com" && !url.username && !url.password) return url.href;
   // partial-results names the organizations but has no authorization URL.
-  return `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
+  return ssoUrl;
 }
 
 const PROOF_TIMEOUT_MS = 10_000;
@@ -46,11 +52,13 @@ async function repository(exec: Exec, repo: string, signal: AbortSignal): Promis
   const sso = /^x-github-sso:(.*)$/im.exec(headers);
   if (status === "403" && sso) {
     const owner = repo.slice(0, repo.indexOf("/"));
+    const url = `https://github.com/orgs/${encodeURIComponent(owner)}/sso`;
     return {
       state: "sso-required",
       action: "authorize",
       reason: `${owner}'s SSO has not authorized this gh sign-in`,
-      authorizeUrl: authorizeUrl(sso[1] ?? "", owner),
+      authorizeUrl: authorizeUrl(sso[1] ?? "", url),
+      sso: { owner, url },
     };
   }
   return { state: "no-access", action: "signin", reason: `This account cannot read ${repo}` };

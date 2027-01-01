@@ -1504,7 +1504,12 @@ it.each([
   [
     "required",
     sso(`required; url=${authorize}`),
-    { state: "sso-required", action: "authorize", authorizeUrl: authorize },
+    {
+      state: "sso-required",
+      action: "authorize",
+      authorizeUrl: authorize,
+      sso: { owner: "Azure", url: "https://github.com/orgs/Azure/sso" },
+    },
   ],
   [
     "partial",
@@ -1668,6 +1673,7 @@ it("uses the configured stack owner for SSO without an authorization URL", async
     state: "sso-required",
     reason: expect.stringContaining("Example"),
     authorizeUrl: "https://github.com/orgs/Example/sso",
+    sso: { owner: "Example", url: "https://github.com/orgs/Example/sso" },
   });
 });
 
@@ -1699,6 +1705,7 @@ it.each([
   expect(row(service.current, "gh")).toMatchObject({
     state: "sso-required",
     authorizeUrl: expected,
+    sso: { owner: "Azure", url: fallback },
   });
 });
 

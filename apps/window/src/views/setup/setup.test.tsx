@@ -391,6 +391,54 @@ it("keeps a device code in its own field, copies it through the host and opens o
   expect(container.innerHTML).not.toContain("ABCD-1234");
 });
 
+it("gives an SSO refusal a second way in that outlasts a failed sign-in", async () => {
+  const open = vi.mocked(window.spi.openExternal).mockResolvedValue(true);
+  const authorizeUrl = "https://github.com/enterprises/fixture/sso?authorization_request=1";
+  const sso = { owner: "Azure", url: "https://github.com/orgs/Azure/sso" };
+  const refused = withTool("gh", {
+    state: "sso-required",
+    action: "authorize",
+    reason: "Azure's SSO has not authorized this gh sign-in",
+    authorizeUrl,
+    sso,
+  });
+  await receive("setup.state", refused);
+  await render();
+  const link = (text: string) =>
+    [...(row("gh")?.querySelectorAll<HTMLButtonElement>(".readiness-link") ?? [])].find(
+      (item) => item.textContent === text,
+    );
+  const click = (button: HTMLButtonElement | undefined) => act(async () => button?.click());
+  await click(endButtons("gh")[0]);
+  await click(link("Open Azure SSO ↗"));
+  expect(open.mock.calls).toEqual([[authorizeUrl], [sso.url]]);
+  open.mockResolvedValueOnce(false);
+  await click(link("Open Azure SSO ↗"));
+  expect(row("gh")?.querySelector('[role="alert"]')?.textContent).toBe(
+    "Could not open github.com in your browser.",
+  );
+  send.mockRejectedValueOnce(new Error("Host port is not connected"));
+  await click(link("sign in again"));
+  expect(row("gh")?.querySelector('[role="alert"]')?.textContent).toBe(
+    "Could not send the request to SPI Code.",
+  );
+  send.mockClear();
+  await click(link("sign in again"));
+  expect(sent()).toEqual([{ type: "setup.signin", payload: { tool: "gh" } }]);
+  expect(link("sign in again")?.disabled).toBe(true);
+  await progress({ tool: "gh", state: "waiting" });
+  expect(link("sign in again")).toBeUndefined();
+  await progress({ tool: "gh", state: "failed", reason: "gh sign-in did not complete." });
+  await receive("setup.state", refused);
+  expect(line("gh")).toBe("gh sign-in did not complete.");
+  expect(Array.from(endButtons("gh"), (item) => item.textContent)).toEqual(["Authorize"]);
+  open.mockClear();
+  await click(endButtons("gh")[0]);
+  expect(open.mock.calls).toEqual([[authorizeUrl]]);
+  expect(link("sign in again")).toBeDefined();
+  expect(unhandled).not.toHaveBeenCalled();
+});
+
 it("shows a fixed Check all error and permits retry after a failed transport", async () => {
   await receive("setup.state", state());
   await render();

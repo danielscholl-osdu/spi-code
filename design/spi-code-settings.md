@@ -48,7 +48,7 @@ Each tool is one 52 px row: its icon, its name, its version in mono, and under t
 | Signed out (gh, Copilot) | Signed out · GitHub not read (gh); Signed out · threads can't start (Copilot) | Sign in |
 | Scope missing (gh) | Needs workflow scope; Needs repo and workflow scopes when both are missing | Sign in again |
 | Access unchecked on first run (gh) | Could not check whether gh can read the program. Trying again. | Check again |
-| SSO required (gh) | Azure's SSO has not authorized this gh sign-in | Authorize opens GitHub's link, or the repository owner's GitHub SSO page when the header only lists organizations. The row names that owner. |
+| SSO required (gh) | Azure's SSO has not authorized this gh sign-in | Authorize opens GitHub's link, or the repository owner's GitHub SSO page when the header only lists organizations. The row names that owner. It keeps Authorize after a failed gh sign-in. |
 | No access (gh) | This account cannot read Azure/osdu-spi-stack (names the repository that refused the read) | Sign in again |
 | Starting sign-in | Starting sign-in | the button, disabled |
 | Browser sign-in | Enter this code at github.com | under it: the code on an amber chip, Copy code, Open github.com ↗, and Cancel as a ghost button |
@@ -57,6 +57,8 @@ Each tool is one 52 px row: its icon, its name, its version in mono, and under t
 | Another row's sign-in is running | Waits for the gh sign-in below (Copilot); Waits for the Copilot sign-in above (gh) | none |
 | No Copilot seat | No Copilot seat on this account | Check again |
 | Classic token (gh) | Classic ghp_ token · remove it, then sign in to gh in your browser | Check again |
+
+GitHub's authorization link can fail, so the SSO row has a second way in. Under its line, at 12 px: "Link didn't work? Open Azure SSO ↗, then sign in again. Use gh's GitHub account." The first link opens the owner's GitHub SSO page, which starts a browser session and needs no request from the header. The second runs the gh sign-in: GitHub gives a token access to an SSO organization when that session is active. The line goes away while a gh sign-in runs. It does not say which account gh uses, because no row shows an account.
 
 Copilot is never installed from Settings. It signs in through gh, so while gh is missing, installing, failed or holds a classic token, Copilot reads grey "Waits on gh" with no action. While gh is only signed out, Copilot keeps its own Signed out line and Sign in, which runs the gh sign-in.
 

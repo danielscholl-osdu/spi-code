@@ -24,6 +24,8 @@ export const SetupToolSchema = z.strictObject({
   ]),
   action: z.enum(["install", "signin", "attention", "authorize"]).nullable(),
   authorizeUrl: WebUrlSchema.optional(),
+  /** Where the browser starts a session with the owner's SSO, which a new sign-in then uses. */
+  sso: z.strictObject({ owner: IdentifierSchema, url: WebUrlSchema }).optional(),
   version: IdentifierSchema.optional(),
   scopes: z.array(IdentifierSchema).optional(),
   missingScopes: z.array(IdentifierSchema).optional(),
