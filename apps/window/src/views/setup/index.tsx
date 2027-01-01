@@ -33,6 +33,7 @@ const GLAB_REFUSED: Record<string, string> = {
 type Progress = SetupSigninProgress | undefined;
 const GLAB_UNSENT = "Could not send the sign-in to SPI Code. Try again.";
 const SETUP_UNSENT = "Could not send the request to SPI Code.";
+const GITHUB_UNOPENED = "Could not open github.com in your browser.";
 
 /** The dot, or a spinner while the host is busy, and the row's one line of words. */
 function Line({ tone, text, alert }: { tone: RowTone; text: string; alert?: boolean | undefined }) {
@@ -248,55 +249,29 @@ function GlabSignin({ busy, progress }: { busy: boolean; progress: Progress }) {
 }
 
 /** The way in when GitHub's authorization link fails: an SSO session, then a new gh sign-in. */
-function SsoHint({ sso, busy }: { sso: NonNullable<Tool["sso"]>; busy: boolean }) {
-  const [error, setError] = useState("");
-  async function attempt(run: () => Promise<boolean>, failed: string) {
-    setError("");
-    try {
-      if (!(await run())) setError(failed);
-    } catch {
-      setError(failed);
-    }
-  }
+function SsoHint({
+  sso,
+  busy,
+  open,
+  signin,
+}: {
+  sso: NonNullable<Tool["sso"]>;
+  busy: boolean;
+  open: () => void;
+  signin: () => void;
+}) {
   return (
-    <>
-      <p className="readiness-hint">
-        Link didn't work?{" "}
-        <button
-          type="button"
-          className="readiness-link"
-          disabled={busy}
-          onClick={() =>
-            attempt(
-              () => window.spi.openExternal(sso.url),
-              "Could not open github.com in your browser.",
-            )
-          }
-        >
-          Open {sso.owner} SSO ↗
-        </button>
-        , then{" "}
-        <button
-          type="button"
-          className="readiness-link"
-          disabled={busy}
-          onClick={() =>
-            attempt(async () => {
-              await watchStore.getState().requestSetup("setup.signin", "gh");
-              return true;
-            }, SETUP_UNSENT)
-          }
-        >
-          sign in again
-        </button>
-        . Use gh's GitHub account.
-      </p>
-      {error && (
-        <p className="readiness-hint readiness-hint-error" role="alert">
-          {error}
-        </p>
-      )}
-    </>
+    <p className="readiness-hint">
+      Link didn't work?{" "}
+      <button type="button" className="readiness-link" disabled={busy} onClick={open}>
+        Open {sso.owner} SSO ↗
+      </button>
+      , then{" "}
+      <button type="button" className="readiness-link" disabled={busy} onClick={signin}>
+        sign in again
+      </button>
+      . Use gh's GitHub account.
+    </p>
   );
 }
 
@@ -305,7 +280,13 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
   const requestId = useStore(watchStore, (state) =>
     tool.tool === "git" ? undefined : state.signinRequest[tool.tool],
   );
-  const [failure, setFailure] = useState<{ epoch: number; action: Tool["action"] } | null>(null);
+  const [failure, setFailure] = useState<{
+    epoch: number;
+    action: Tool["action"];
+    text: string;
+    /** The sign-in a failed cancel was for. */
+    flow: string | undefined;
+  } | null>(null);
   const sends = useRef({ sequence: 0, pending: false });
   const [sending, setSending] = useState(false);
   useLayoutEffect(() => {
@@ -319,10 +300,17 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
       sends.current.sequence++;
     };
   }, [epoch, tool.action]);
-  const unsent = failure?.epoch === epoch && failure.action === tool.action;
+  const unsent =
+    failure?.epoch === epoch && failure.action === tool.action && failure.flow === requestId
+      ? failure.text
+      : undefined;
   const { progress, running } = status;
   const busy = tool.state === "installing" || sending || requestId !== undefined || running;
-  async function sendRequest(request: () => void | Promise<void>) {
+  async function sendRequest(
+    request: () => void | Promise<void>,
+    text = SETUP_UNSENT,
+    flow?: string,
+  ) {
     if (sends.current.pending) return;
     const sequence = ++sends.current.sequence;
     sends.current.pending = true;
@@ -331,7 +319,8 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
     try {
       await request();
     } catch {
-      if (sends.current.sequence === sequence) setFailure({ epoch, action: tool.action });
+      if (sends.current.sequence === sequence)
+        setFailure({ epoch, action: tool.action, text, flow });
     } finally {
       if (sends.current.sequence === sequence) {
         sends.current.pending = false;
@@ -339,14 +328,14 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
       }
     }
   }
+  const openGithub = (url: string) =>
+    sendRequest(async () => {
+      if (!(await window.spi.openExternal(url))) throw new Error("Could not open GitHub");
+    }, GITHUB_UNOPENED);
   const act = () => {
     if (busy) return;
+    if (tool.action === "authorize" && tool.authorizeUrl) return openGithub(tool.authorizeUrl);
     return sendRequest(() => {
-      if (tool.action === "authorize" && tool.authorizeUrl) {
-        return window.spi.openExternal(tool.authorizeUrl).then((opened) => {
-          if (!opened) throw new Error("Could not open GitHub");
-        });
-      }
       if (tool.action === "attention") return watchStore.getState().requestSetup("setup.check");
       if (tool.action === "install")
         return watchStore.getState().requestSetup("setup.install", tool.tool);
@@ -362,7 +351,11 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
         className="readiness-button readiness-ghost"
         disabled={sending}
         onClick={() =>
-          sendRequest(() => watchStore.getState().requestSetup("setup.signin.cancel", requestId))
+          sendRequest(
+            () => watchStore.getState().requestSetup("setup.signin.cancel", requestId),
+            SETUP_UNSENT,
+            requestId,
+          )
         }
       >
         {unsent ? "Try again" : "Cancel"}
@@ -381,13 +374,9 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
   let line: { tone: RowTone; text: string; alert?: boolean } = status;
   let action = status.action;
   if (unsent) {
-    line = {
-      tone: "failure",
-      text:
-        tool.action === "authorize" ? "Could not open github.com in your browser." : SETUP_UNSENT,
-      alert: true,
-    };
-    if (action || cancel) action = { label: "Try again", primary: true };
+    line = { tone: "failure", text: unsent, alert: true };
+    if ((action || cancel) && tool.action !== "authorize")
+      action = { label: "Try again", primary: true };
   }
   const end =
     cancel && !deviceCode ? (
@@ -419,7 +408,14 @@ function ToolRow({ tool, status }: { tool: Tool; status: RowStatus }) {
         </div>
         <Line tone={line.tone} text={line.text} alert={line.alert} />
         {tool.sso && status.action && !running && (
-          <SsoHint sso={tool.sso} busy={requestId !== undefined} />
+          <SsoHint
+            sso={tool.sso}
+            busy={!!busy}
+            open={() => tool.sso && openGithub(tool.sso.url)}
+            signin={() =>
+              sendRequest(() => watchStore.getState().requestSetup("setup.signin", "gh"))
+            }
+          />
         )}
         {deviceCode && (
           <DeviceCode

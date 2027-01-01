@@ -111,5 +111,4 @@
 .readiness-token-error { max-width: 240px; color: var(--text-muted); font-size: 12px; line-height: 14px; }
 .readiness-token-error { color: var(--error-text); }
 .readiness-hint { color: var(--text-muted); font-size: 12px; line-height: 16px; }
-.readiness-hint-error { color: var(--error-text); }
 .readiness-row :is(button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
