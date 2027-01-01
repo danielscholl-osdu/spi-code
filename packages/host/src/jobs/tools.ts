@@ -78,7 +78,12 @@ export function jobOffers(
               await ahead;
               signal.throwIfAborted();
               // Not awaited here: a started job already has its place, so the next call goes on.
-              return jobs.start(threadId, [command], { cwd, turn: signal });
+              return jobs.start(threadId, [command], {
+                cwd,
+                turn: signal,
+                approved: supervised,
+                requiresApproval: () => approval(request).supervised,
+              });
             } finally {
               place();
             }

@@ -79,9 +79,8 @@ export const WaitTargetSchema = z.strictObject({
 /**
  * How a job ended. A command: exited (outcome by exit code), could_not_start (never ran),
  * interrupted (ran and ended with no exit code and no Stop: a signal, a log write failure),
- * stopped, cancelled (never ran: stopped while queued, or queued when SPI Code quit), quit (SPI Code
- * quit or restarted while it ran: effects unknown). A wait: passed, failed, no_checks, not_read,
- * stopped, timed_out, head_moved, quit.
+ * stopped, cancelled (never ran), quit (SPI Code quit or restarted while it ran: effects unknown).
+ * A wait: passed, failed, no_checks, not_read, stopped, timed_out, head_moved, quit.
  */
 export const JobEndingSchema = z.enum([
   "exited",

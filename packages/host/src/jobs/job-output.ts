@@ -174,14 +174,18 @@ export class JobOutputs {
     this.ended.add(jobId);
   }
 
+  discard(jobId: string) {
+    this.outputs.delete(jobId);
+    this.ended.delete(jobId);
+  }
+
   private reserve(bytes: number) {
     let over = this.held + bytes - this.limit;
     for (const jobId of this.ended) {
       if (over <= 0) return;
       const freed = this.outputs.get(jobId)?.held ?? 0;
       if (!freed) continue;
-      this.outputs.delete(jobId);
-      this.ended.delete(jobId);
+      this.discard(jobId);
       over -= freed;
     }
     if (over > 0)

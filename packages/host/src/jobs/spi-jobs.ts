@@ -21,6 +21,9 @@ const INLINE_MS = 20_000;
 /** What every command's output may hold in memory at once. */
 const OUTPUT_LIMIT = 256 * 1024 * 1024;
 const APP_QUIT = Symbol("SPI Code quit");
+const ACCESS_CHANGED = new Error(
+  "The access level changed before this command ran. Call it again to ask the operator.",
+);
 type Ended = (job: JobEnded) => void;
 
 /** A wait changes nothing, so it runs beside the thread's one command. */
@@ -34,6 +37,8 @@ export interface Wait {
 export interface CommandCall {
   cwd: string;
   turn: AbortSignal;
+  approved: boolean;
+  requiresApproval: () => boolean;
 }
 
 interface Active {
@@ -41,7 +46,7 @@ interface Active {
   stop: AbortController;
   done: Promise<JobEnded>;
   wait?: string;
-  command?: { text: string; cwd: string; turn: AbortSignal } | undefined;
+  command?: (CommandCall & { text: string }) | undefined;
 }
 
 const keyOf = ({ repository, number, head }: Wait["target"]) =>
@@ -127,8 +132,7 @@ export class SpiJobs {
     if (this.closing) throw new Error("The thread host is shutting down.");
     const wait = "run" in work ? work : undefined;
     const key = wait && keyOf(wait.target);
-    const command =
-      "cwd" in work ? { text: argv.join(" "), cwd: work.cwd, turn: work.turn } : undefined;
+    const command = "cwd" in work ? { ...work, text: argv.join(" ") } : undefined;
     // A turn that Copilot drafts twice repeats its calls, and an unfinished one is not run again.
     const same = this.find(threadId, (other) =>
       command
@@ -138,7 +142,11 @@ export class SpiJobs {
         : other.wait === key,
     );
     if (same && wait) return { jobId: same, state: "running" as const };
-    if (same && command) return this.receipt(threadId, same, command.turn);
+    if (same && command) {
+      const joined = this.active.get(same)?.command;
+      if (joined) joined.approved ||= command.approved;
+      return this.receipt(threadId, same, command.turn);
+    }
     const ahead = command
       ? [...this.active.values()].filter((job) => job.threadId === threadId && job.command)
       : [];
@@ -155,8 +163,8 @@ export class SpiJobs {
       ...(ahead.length ? { queuedAt: startedAt } : {}),
     });
     const stop = new AbortController();
-    const done = this.execute(threadId, jobId, argv, stop.signal, work, ahead).finally(() =>
-      this.active.delete(jobId),
+    const done = this.execute(threadId, jobId, argv, stop.signal, command ?? work, ahead).finally(
+      () => this.active.delete(jobId),
     );
     this.active.set(jobId, {
       threadId,
@@ -274,34 +282,39 @@ export class SpiJobs {
     let exited: SpiExit | undefined;
     let reason: string | undefined;
     let result: JobEnded["result"] = null;
+    let ending: JobEnding | undefined;
     try {
       if (ahead.length) {
         await afterAll(ahead, signal);
         signal.throwIfAborted();
       }
       const output = wait ? new JobOutput() : this.outputs.open(jobId);
-      exited = await (wait
-        ? wait.run(argv, output, signal)
-        : this.run(argv, output, signal, "cwd" in work ? work.cwd : undefined, () => {
+      exited = await ("cwd" in work
+        ? this.run(argv, output, signal, work.cwd, () => {
+            if (!work.approved && work.requiresApproval()) throw ACCESS_CHANGED;
             this.ledger.ran(jobId);
             this.runningChanged();
-          }));
+          })
+        : work.run(argv, output, signal));
       reason = exited.reason;
       if (!wait) this.outputs.end(jobId, exited.result);
       result = wait ? (exited.result ?? output.result()) : NOT_KEPT;
     } catch (error) {
+      if (error === ACCESS_CHANGED) {
+        this.outputs.discard(jobId);
+        ending = "cancelled";
+      }
       reason ??= error instanceof Error ? liveText(error.message) : "The job could not finish.";
     }
     const quit = signal.reason === APP_QUIT;
     const ran = exited !== undefined && exited.ending !== "could_not_start";
-    let ending: JobEnding;
     if (signal.aborted) {
       ending = !wait && !ran ? "cancelled" : quit ? "quit" : "stopped";
       if (ending === "cancelled")
         reason = quit ? QUIT_BEFORE_RUN : "The job was stopped before it ran.";
       else if (quit) reason = "SPI Code quit while the job was running.";
       else reason = wait ? "The check wait was stopped." : (reason ?? "The job was stopped.");
-    } else ending = exited ? (exited.ending ?? "exited") : wait ? "not_read" : "could_not_start";
+    } else ending ??= exited ? (exited.ending ?? "exited") : wait ? "not_read" : "could_not_start";
     const exitCode = ending === "exited" ? (exited?.exitCode ?? null) : null;
     const outcome = outcomeOf(ending, exitCode);
     if (wait && result?.kind === "json")

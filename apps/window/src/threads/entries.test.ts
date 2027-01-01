@@ -332,14 +332,16 @@ it("says an edit a restart cut off was not applied", () => {
 
 it.each([
   [
+    "a service thread",
     created,
     "Auto-accept edits. Edits don't ask. Copilot asks before each command and pull request.",
   ],
   [
+    "a program thread",
     { ...created, thread: { scope: "program" } } as const,
     "Supervised. Copilot asks before each command.",
   ],
-] as const)("draws access changes after a message in $0.thread.scope", (createdEvent, middle) => {
+] as const)("draws access changes after a message in %s", (_name, createdEvent, middle) => {
   const starting = event("u1", { type: "thread.access-changed", accessMode: "ask-except-edits" });
   expect(
     receipts([

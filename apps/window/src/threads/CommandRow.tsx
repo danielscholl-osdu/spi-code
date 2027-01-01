@@ -295,7 +295,7 @@ function Quiet({ job, state }: { job: JobSummary | undefined; state: CommandStat
   const reason = job?.state === "ended" ? job.reason : undefined;
   const words =
     state === "cancelled"
-      ? "Never ran"
+      ? (reason ?? "Never ran")
       : state === "notStarted"
         ? (reason ?? "It never started.")
         : state === "unread" || state === "unknown"

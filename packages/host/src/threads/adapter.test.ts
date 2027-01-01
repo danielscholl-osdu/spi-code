@@ -5380,6 +5380,9 @@ it.each([
   ["program", undefined, false],
   ["program", "supervised", true],
   ["partition", undefined, false],
+  ["partition", "supervised", true],
+  ["partition", "auto-accept-edits", false],
+  ["partition", "ask-except-edits", true],
   ["program", "ask-except-edits", true],
 ] as const)(
   "asks for a command in %s according to the level (%s)",
@@ -5770,6 +5773,90 @@ it("records a shell call as it was written and gives a status read's ending once
     release();
   }
 });
+
+it.each(["the call", "a job notice"])(
+  "tells Copilot about access cancellation in %s",
+  async (delivery) => {
+    const preparing = barrier();
+    const ready = barrier();
+    const launched = vi.fn();
+    using _runner = vi
+      .spyOn(spiProcess, "shellRunner")
+      .mockReturnValue(async (_argv, _output, _signal, _cwd, launching) => {
+        preparing.release();
+        await ready.promise;
+        launching?.();
+        launched();
+        return { exitCode: 0 };
+      });
+    const {
+      runtime,
+      sessions: [session, woken],
+      open,
+    } = recordedRuntime("queued", "cancel-notice");
+    if (!session || !woken) throw new Error("Missing sessions");
+    const port = await connect(runtime);
+    const { threadId } = port;
+    try {
+      const sent = port.send({ prompt: "Check the stack" });
+      await port.waitForSend(session, sent);
+      session.begin("queued");
+      const handler = open.mock.calls[0]?.[1].tools?.find(({ name }) => name === "shell")?.handler;
+      if (!handler) throw new Error("Missing shell tool");
+      const args = { command: "spi status" };
+      const called = Promise.resolve(
+        handler(args, {
+          sessionId: session.id,
+          toolCallId: "queued-command",
+          toolName: "shell",
+          arguments: args,
+        }),
+      ).then((result) => answer(result) as JobStatus);
+      await preparing.promise;
+      await port.response(port.dispatch("thread.access", { threadId, accessMode: "supervised" }));
+      const cancelled = {
+        outcome: "cancelled",
+        exitCode: null,
+        result: null,
+        reason:
+          "The access level changed before this command ran. Call it again to ask the operator.",
+      };
+      if (delivery === "the call") {
+        ready.release();
+        await expect(called).resolves.toMatchObject({
+          ...cancelled,
+          state: "ended",
+          ending: "cancelled",
+        });
+        session.finish("queued");
+        await port.response(sent);
+        expect(woken.send).not.toHaveBeenCalled();
+      } else {
+        const pending = await called;
+        expect(pending).toMatchObject({ state: "running" });
+        session.finish("queued");
+        await port.response(sent);
+        ready.release();
+        const notice = await port.waitForEvent(
+          (event) => event.type === "job.notice" && event.notice.id === pending.jobId,
+        );
+        expect(notice).toMatchObject({ notice: { id: pending.jobId, ...cancelled } });
+        await vi.waitFor(() =>
+          expect(woken.send).toHaveBeenCalledWith({
+            prompt: expect.stringContaining(cancelled.reason),
+          }),
+        );
+        woken.begin("cancel-notice");
+        woken.finish("cancel-notice");
+      }
+      expect(launched).not.toHaveBeenCalled();
+      expect(port.events().filter(({ type }) => type === "approval.requested")).toEqual([]);
+      expect(new JobLedger(database).get(threadId, (await called).jobId)).toMatchObject(cancelled);
+    } finally {
+      ready.release();
+    }
+  },
+);
 
 it("wakes Copilot only for a background command and guards the idle job through the host routes", async () => {
   const capturedStatus = readFileSync(

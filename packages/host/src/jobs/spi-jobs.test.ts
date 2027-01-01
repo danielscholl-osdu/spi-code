@@ -7,7 +7,7 @@ import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { type JobEnded, PROTOCOL_VERSION } from "@spi-code/contracts";
+import { type AccessMode, type JobEnded, PROTOCOL_VERSION } from "@spi-code/contracts";
 import type { TurnRequest } from "@spi-code/threads";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScopeRegistry } from "../scopes/registry.js";
@@ -31,6 +31,14 @@ import { jobOffers } from "./tools.js";
 const capturedStatus = readFileSync(new URL("./fixtures/status.json", import.meta.url), "utf8");
 const token = `ghp_${"fixture".repeat(6)}`;
 const invocation = { sessionId: "test", toolCallId: "test", toolName: "shell", arguments: {} };
+const accessChanged = {
+  state: "ended",
+  ending: "cancelled",
+  outcome: "cancelled",
+  exitCode: null,
+  result: null,
+  reason: "The access level changed before this command ran. Call it again to ask the operator.",
+};
 
 const echo = `
   process.stdout.write(JSON.stringify({
@@ -67,6 +75,14 @@ function host(run: RunJob, inlineMs = 5000) {
   return jobs;
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
 type Approval = Parameters<typeof jobOffers>[1];
 
 function tools(
@@ -95,7 +111,12 @@ function tools(
     status: (jobId: string) => call("job_status", { jobId }),
   };
 }
-const call = (turn = new AbortController().signal) => ({ cwd: root, turn });
+const call = (turn = new AbortController().signal) => ({
+  cwd: root,
+  turn,
+  approved: false,
+  requiresApproval: () => false,
+});
 
 describe("the shell", () => {
   const nodePath = JSON.stringify(process.execPath);
@@ -116,6 +137,32 @@ describe("the shell", () => {
     if (job.result?.kind !== "text") throw new Error("Expected text");
     expect(await realpath(job.result.stdout)).toBe(await realpath(root));
     expect(job.argv).toEqual([script]);
+  });
+
+  it("checks access after resolving the shell's PATH, before any process or ran event", async () => {
+    const pathReady = deferred<undefined>();
+    const findingPath = deferred<void>();
+    const jobs = host(
+      shellRunner(process.env, () => {
+        findingPath.resolve();
+        return pathReady.promise;
+      }),
+    );
+    let supervised = false;
+    const marker = join(root, "launched");
+    const { shell } = tools(jobs, "thread", undefined, () => ({ supervised, events: undefined }));
+    const command = shell(
+      `${quoted} -e "require('node:fs').writeFileSync(process.argv[1], 'ran')" ${JSON.stringify(marker)}`,
+    );
+
+    await findingPath.promise;
+    supervised = true;
+    pathReady.resolve(undefined);
+    const job = (await command) as JobEnded;
+    expect(existsSync(marker)).toBe(false);
+    expect(jobEventKinds(job.jobId)).toEqual(["started", "ended"]);
+    expect(job).toMatchObject(accessChanged);
+    expect(jobs.log("thread", job.jobId, "stdout", 0)).toMatchObject({ available: false });
   });
 
   it
@@ -217,6 +264,13 @@ describe("the shell", () => {
     });
   });
 });
+
+function jobEventKinds(jobId: string) {
+  return db
+    .prepare("SELECT kind FROM run_events WHERE run_id = ? ORDER BY seq")
+    .all(jobId)
+    .map(({ kind }) => kind);
+}
 
 describe("Supervised", () => {
   const ask = (answer: boolean) => {
@@ -819,6 +873,132 @@ describe("the thread's queue", () => {
       return job as JobEnded;
     });
 
+  function access(jobs: SpiJobs, requestApproval = vi.fn(async () => true)) {
+    let level: AccessMode | undefined = "auto-accept-edits";
+    const read = vi.fn<Approval>(() => ({
+      supervised: level !== undefined && level !== "auto-accept-edits",
+      events: { requestApproval } as unknown as ReturnType<Approval>["events"],
+    }));
+    return {
+      ...tools(jobs, "thread", undefined, read),
+      read,
+      requestApproval,
+      choose: (next: AccessMode | undefined) => {
+        level = next;
+      },
+    };
+  }
+
+  it.each([
+    ["Full access", "auto-accept-edits", false],
+    ["unset", undefined, false],
+    ["Supervised", "supervised", true],
+    ["Auto-accept edits", "ask-except-edits", true],
+    ["Full access again", "auto-accept-edits", false],
+  ] as const)(
+    "checks the level at a queued command's turn with %s",
+    async (name, level, cancels) => {
+      const { jobs, ran, end } = queue();
+      const { shell, choose, requestApproval } = access(jobs);
+      const first = (await shell("long build")) as JobEnded;
+      const queued = (await shell("deploy")) as JobEnded;
+      expect(queued).toMatchObject({ state: "queued" });
+      if (name === "Full access again") choose("supervised");
+      choose(level);
+      expect(jobs.runningWork().get("thread")).toMatchObject([{ jobId: first.jobId }]);
+
+      end("long build");
+      await expect(settled(jobs, first.jobId)).resolves.toMatchObject({ ending: "exited" });
+      if (!cancels) {
+        await vi.waitFor(() => expect(ran).toEqual(["long build", "deploy"]));
+        end("deploy");
+      }
+      await expect(settled(jobs, queued.jobId)).resolves.toMatchObject(
+        cancels ? accessChanged : { ending: "exited" },
+      );
+      expect(ran).toEqual(cancels ? ["long build"] : ["long build", "deploy"]);
+      expect(jobEventKinds(queued.jobId)).toEqual(
+        cancels ? ["started", "ended"] : ["started", "ran", "ended"],
+      );
+      expect(requestApproval).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks access after a call waits for its place behind an approval", async () => {
+    const { jobs, ran, end } = queue();
+    const decision = deferred<boolean>();
+    const { shell, choose, requestApproval, read } = access(
+      jobs,
+      vi.fn(() => decision.promise),
+    );
+    choose("supervised");
+    const refused = expect(shell("first")).rejects.toThrow("did not approve");
+    await vi.waitFor(() => expect(requestApproval).toHaveBeenCalledOnce());
+    choose("auto-accept-edits");
+    const waiting = shell("second");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(jobs.list("thread")).toEqual([]);
+    choose("ask-except-edits");
+    decision.resolve(false);
+    await refused;
+
+    const job = (await waiting) as JobEnded;
+    end("second");
+    expect(job).toMatchObject(accessChanged);
+    expect(jobEventKinds(job.jobId)).toEqual(["started", "ended"]);
+    expect(ran).toEqual([]);
+    expect(requestApproval).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["an approved repeat clears the gate", false, true],
+    ["an unasked repeat keeps the approval", true, false],
+    ["a repeat without approval still cancels", false, false],
+  ])("joins an unfinished command when %s", async (_name, firstApproved, repeatApproved) => {
+    const { jobs, ran, end } = queue();
+    const { shell, choose, requestApproval } = access(jobs);
+    await shell("long build");
+    choose(firstApproved ? "supervised" : "auto-accept-edits");
+    const queued = (await shell("deploy")) as JobEnded;
+    expect(queued).toMatchObject({ state: "queued" });
+    choose(repeatApproved ? "supervised" : "auto-accept-edits");
+    await expect(shell("deploy")).resolves.toEqual(queued);
+    expect(jobs.list("thread")).toHaveLength(2);
+    choose("ask-except-edits");
+
+    end("long build");
+    const approved = firstApproved || repeatApproved;
+    if (approved) {
+      await vi.waitFor(() => expect(ran).toEqual(["long build", "deploy"]));
+      end("deploy");
+    }
+    await expect(settled(jobs, queued.jobId)).resolves.toMatchObject(
+      approved ? { ending: "exited" } : accessChanged,
+    );
+    expect(requestApproval).toHaveBeenCalledTimes(approved ? 1 : 0);
+    expect(ran).toEqual(approved ? ["long build", "deploy"] : ["long build"]);
+  });
+
+  it("checks waiting commands separately and takes them in order after a cancellation", async () => {
+    const { jobs, ran, end } = queue();
+    const { shell, choose, requestApproval } = access(jobs);
+    await shell("long build");
+    const second = (await shell("unasked")) as JobEnded;
+    choose("supervised");
+    const third = (await shell("approved")) as JobEnded;
+    const ended = vi.fn();
+    jobs.onEnded(({ argv }) => ended(argv[0]));
+    expect(ran).toEqual(["long build"]);
+
+    end("long build");
+    await vi.waitFor(() => expect(ran).toEqual(["long build", "approved"]));
+    expect(jobs.ledger.get("thread", second.jobId)).toMatchObject(accessChanged);
+    end("approved");
+    await expect(settled(jobs, third.jobId)).resolves.toMatchObject({ ending: "exited" });
+    expect(ended.mock.calls.flat()).toEqual(["long build", "unasked", "approved"]);
+    expect(requestApproval).toHaveBeenCalledOnce();
+  });
+
   it("runs commands one at a time, in the order they were called, and wakes for each", async () => {
     const { jobs, ran, start, states, end } = queue();
     const woken = vi.fn();
@@ -947,10 +1127,12 @@ describe("the thread's queue", () => {
   });
 
   it("cancels a queued command without running it or freeing the ones behind it", async () => {
-    const { jobs, ran, start, states, end } = queue();
-    await start("one");
-    const two = await start("two");
-    const three = await start("three");
+    const { jobs, ran, states, end } = queue();
+    const { shell, choose } = access(jobs);
+    await shell("one");
+    const two = (await shell("two")) as JobEnded;
+    choose("supervised");
+    const three = (await shell("three")) as JobEnded;
     expect(jobs.busy("thread")).toBeDefined();
     await expect(jobs.stop("thread", two.jobId)).resolves.toBe(true);
     expect(jobs.ledger.get("thread", two.jobId)).toMatchObject({
@@ -968,9 +1150,11 @@ describe("the thread's queue", () => {
   });
 
   it.each(["quits", "restarts"])("ends a queued command unrun when SPI Code %s", async (how) => {
-    const { jobs, ran, start } = queue();
-    const one = await start("one");
-    const two = await start("two");
+    const { jobs, ran } = queue();
+    const { shell, choose } = access(jobs);
+    const one = (await shell("one")) as JobEnded;
+    const two = (await shell("two")) as JobEnded;
+    choose("supervised");
     let ledger = jobs.ledger;
     if (how === "quits") await jobs.close();
     else {
@@ -991,6 +1175,29 @@ describe("the thread's queue", () => {
     ]);
     expect(ran).toEqual(["one"]);
     if (how === "restarts") running.splice(running.indexOf(jobs), 1);
+  });
+
+  it("leaves a check wait alone when access changes beside a running command", async () => {
+    const { jobs, ran, end } = queue();
+    const { shell, choose, requestApproval } = access(jobs);
+    await shell("long build");
+    const checks = deferred<void>();
+    const waiting = vi.fn(async () => {
+      await checks.promise;
+      return { exitCode: null, ending: "passed" as const };
+    });
+    const wait = await jobs.start("thread", ["wait"], {
+      target: { forge: "github", repository: "Azure/osdu-spi", number: 1, head },
+      label: "wait",
+      run: waiting,
+    });
+    expect(waiting).toHaveBeenCalledOnce();
+    choose("supervised");
+    checks.resolve();
+    await expect(settled(jobs, wait.jobId)).resolves.toMatchObject({ ending: "passed" });
+    expect(ran).toEqual(["long build"]);
+    expect(requestApproval).not.toHaveBeenCalled();
+    end("long build");
   });
 
   it("does not run a command again when its turn repeats the call before it ends", async () => {
