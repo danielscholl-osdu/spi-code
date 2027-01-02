@@ -29,7 +29,7 @@ import {
   areaFact,
   areaPhrase,
   areaSentence,
-  cachedFrom,
+  cachedReads,
   type EvidenceSource,
   type EvidenceTone,
   envelopeSentence,
@@ -168,14 +168,15 @@ function evidenceOutcome(
   },
 ): { outcome: SourceOutcome; title?: string | undefined } {
   const read = source.state === "read" || source.state === "cut";
-  const cached =
-    "reused" in source && source.reused
-      ? `cached from ${clockTime(source.reused.from, { now, hint: false })}`
-      : undefined;
+  const reused = "reused" in source ? source.reused : undefined;
+  const cached = reused && cachedReads(reused);
   const said = (text: string) => (cached ? `${text} · ${cached}` : text);
   const sentence =
     envelope &&
-    areaSentence(envelope, sweptAt, now, { logged: read && envelope.state === "unread" });
+    areaSentence(envelope, sweptAt, now, {
+      logged: read && envelope.state === "unread",
+      oldest: reused !== undefined,
+    });
   const title = [outcome.detail, sentence].filter(Boolean).join(" ") || undefined;
   const cause = failureCause(groups);
   if (outcome.tone === "bad" && source.state !== "skipped") {
@@ -404,9 +405,8 @@ export function SweepEvidence({
     // snapshot's age is the previous read's, not this one's.
     const words: { text: string; tone?: EvidenceTone } | null | undefined =
       read !== undefined && !own
-        ? read.reused && { text: cachedFrom(read.reused.from, at) }
-        : envelope &&
-          areaFact(envelope, at, { reusedFrom: read?.reused?.from, sweptAt: snapshot.sweptAt });
+        ? read.reused && { text: cachedReads(read.reused) }
+        : envelope && areaFact(envelope, at, { reused: read?.reused, sweptAt: snapshot.sweptAt });
     return (
       words && (
         <span className="evidence-fact" data-tone={words.tone}>

@@ -1168,10 +1168,11 @@ describe("Sweeper skipped sources", () => {
 });
 
 describe("Sweeper reused reads", () => {
-  it("records the reads a read carried over from an earlier sweep, and none when all were read again", async () => {
+  it("counts the reads carried over from an earlier sweep, not those an earlier source of this one made", async () => {
     const h = harness();
     const calls: SweepProgress[] = [];
     let earlier: string | undefined;
+    let shared = "";
     const record = (object: string, observedAt: string) => ({
       source: "gh",
       object,
@@ -1188,6 +1189,8 @@ describe("Sweeper reused reads", () => {
           read: async ({ clock }) => {
             const at = clock.now().toISOString();
             earlier ??= at;
+            shared = at;
+            h.advance();
             return {
               data: {} as never,
               reads: [
@@ -1200,9 +1203,16 @@ describe("Sweeper reused reads", () => {
         },
         {
           name: "approvals",
-          read: async ({ clock }) => ({
+          read: async () => ({
             data: {} as never,
-            reads: [record("waiting", clock.now().toISOString())],
+            reads: [record("runs", shared)],
+          }),
+        },
+        {
+          name: "lifecycle",
+          read: async () => ({
+            data: {} as never,
+            reads: [record("jobs/1/logs", earlier as string)],
           }),
         },
       ],
@@ -1216,8 +1226,9 @@ describe("Sweeper reused reads", () => {
     expect(
       ended.map((event) => [event.source, "reused" in event ? event.reused : undefined]),
     ).toEqual([
-      ["runs", { count: 2, from: earlier }],
+      ["runs", { count: 2, total: 3 }],
       ["approvals", undefined],
+      ["lifecycle", { count: 1, total: 1 }],
     ]);
   });
 });

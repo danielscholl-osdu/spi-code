@@ -47,7 +47,7 @@ export type SweepSourceProgress = {
     /** Reads that failed in a source that still read; services are fleet ids, empty when a failed read is not a fork's. */
     readonly failed?: { readonly count: number; readonly services: readonly string[] };
     /** Reads a source that read carried over from an earlier sweep, and the oldest one's observation. */
-    readonly reused?: { readonly count: number; readonly from: string };
+    readonly reused?: { readonly count: number; readonly total: number };
   }
 );
 
@@ -111,16 +111,13 @@ export function sweepReadProgress(
   };
 }
 
-/** Reads observed before this read began were reused from an earlier sweep, not read again. */
-function reusedReads(records: readonly ReadRecord[], startedAt: string) {
-  const start = Date.parse(startedAt);
-  const reused = records.filter((record) =>
+/** Reads observed before the sweep began were reused from an earlier one, not read again. */
+function reusedReads(source: SweepSource, records: readonly ReadRecord[], sweptFrom: number) {
+  const reads = source === "auth" ? records.filter(countsForSweepSource) : records;
+  const count = reads.filter((record) =>
     record.failure === undefined && record.retainedFrom === undefined &&
-    Date.parse(record.observedAt) < start);
-  if (reused.length === 0) return {};
-  const from = reused.map((record) => record.observedAt)
-    .reduce((oldest, at) => (Date.parse(at) < Date.parse(oldest) ? at : oldest));
-  return { reused: { count: reused.length, from } };
+    Date.parse(record.observedAt) < sweptFrom).length;
+  return count === 0 ? {} : { reused: { count, total: reads.length } };
 }
 
 export function sweepFailureProgress(
@@ -438,7 +435,9 @@ export class Sweeper<C> {
     };
   }
 
-  private async area(area: SweepArea<C>, exec: Exec, force: boolean): Promise<boolean> {
+  private async area(
+    area: SweepArea<C>, exec: Exec, force: boolean, sweptFrom: number,
+  ): Promise<boolean> {
     const previous: Measured<unknown> = this.facts[area.name];
     let outcome: SweepSourceProgress | undefined;
     let success = true;
@@ -485,7 +484,7 @@ export class Sweeper<C> {
           area.name, currentRecords, at, result.code, result.reason, input.ctx.fleet, area.judge?.(currentRecords), result.signinTool,
         );
         outcome = read.state === "read" || read.state === "cut"
-          ? { ...read, ...reusedReads(currentRecords, startedAt) }
+          ? { ...read, ...reusedReads(area.name, currentRecords, sweptFrom) }
           : read;
       }
     } catch (error) {
@@ -538,7 +537,7 @@ export class Sweeper<C> {
       },
     };
     for (const area of this.opts.areas) {
-      if (!(await this.area(area, exec, force))) errors++;
+      if (!(await this.area(area, exec, force, started.getTime()))) errors++;
     }
     await this.opts.afterAreas?.({
       ctx: this.context(), exec, clock: this.clock, force,

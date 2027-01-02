@@ -158,12 +158,13 @@ const cutRead = ({ completeness }: Exclude<Envelope, { state: "unread" }>) =>
 /**
  * Ruling J in full for a row's hover and accessible name: state, observed time, how long before the
  * sweep ended, and completeness. `logged` is an unread area the sweep's list says it read.
+ * `oldest` says the observed time is the oldest read's alone, as when some reads were cached.
  */
 export function areaSentence(
   envelope: Envelope,
   sweptAt: string,
   now: number,
-  { logged = false }: { logged?: boolean } = {},
+  { logged = false, oldest = false }: { logged?: boolean; oldest?: boolean } = {},
 ): string {
   if (envelope.state === "unread")
     return logged ? "No observation recorded in this snapshot." : "Not read yet, not observed.";
@@ -175,7 +176,7 @@ export function areaSentence(
   else {
     const before = Date.parse(sweptAt) - Date.parse(observedAt);
     parts.push(
-      `${failed ? "kept data observed" : "observed"} ${observedClock(observedAt, now)}`,
+      `${failed ? "kept data observed" : oldest ? "oldest read observed" : "observed"} ${observedClock(observedAt, now)}`,
       before < 60_000 ? "as the sweep ended" : `${span(before)} before the sweep ended`,
     );
   }
@@ -229,15 +230,15 @@ export function areaPhrase(
 /**
  * What an area's envelope adds to a sweep source's row, which already says how this sweep read
  * it: when it was last read, and whether the data is stale or retained from an earlier read. An
- * unread area adds nothing. `reusedFrom` is the oldest read this sweep's read carried over from an
- * earlier sweep, as the sweep recorded it; the row says the read is cached from then rather than
- * pairing "read" with an older age. A last read that says the same age as `sweptAt`, the sweep the
- * header names, is left out.
+ * unread area adds nothing. `reused` is what this sweep's read took from an earlier sweep, as the
+ * sweep recorded it; the row counts those reads rather than giving the oldest one's age as the
+ * source's. A last read that says the same age as `sweptAt`, the sweep the header names, is left
+ * out.
  */
 export function areaFact(
   envelope: Envelope,
   now: number,
-  { reusedFrom, sweptAt }: { reusedFrom?: string | undefined; sweptAt?: string | undefined } = {},
+  { reused, sweptAt }: { reused?: ReusedReads | undefined; sweptAt?: string | undefined } = {},
 ): { text: string; tone?: EvidenceTone } | null {
   if (envelope.state === "unread") return null;
   const { observedAt } = envelope;
@@ -248,8 +249,8 @@ export function areaFact(
       tone: "bad",
     };
   const age =
-    reusedFrom !== undefined
-      ? cachedFrom(reusedFrom, now)
+    reused !== undefined
+      ? cachedReads(reused)
       : observedAt === undefined ||
           (sweptAt !== undefined && ago(observedAt, now) === ago(sweptAt, now))
         ? undefined
@@ -258,9 +259,11 @@ export function areaFact(
   return envelope.state === "stale" ? { text: `stale, ${age}`, tone: "warn" } : { text: age };
 }
 
-/** A read carried over from an earlier sweep, by that read's age. */
-export function cachedFrom(from: string, now: number): string {
-  return `cached from ${ago(from, now)}`;
+type ReusedReads = { count: number; total: number };
+
+/** How many of a source's reads were carried over from an earlier sweep. */
+export function cachedReads(reused: ReusedReads): string {
+  return `${count(reused.count)} of ${count(reused.total)} ${reused.total === 1 ? "read" : "reads"} cached`;
 }
 
 const RANK: Readonly<Record<Envelope["state"], number>> = {

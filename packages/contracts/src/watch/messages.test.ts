@@ -412,9 +412,9 @@ describe("sweep progress", () => {
       expect(withSource(invalid).ok).toBe(false);
     }
   });
-  it("carries the reads a read or cut source reused, from before it began", () => {
+  it("carries how many of its reads a read or cut source reused", () => {
     const startedAt = "2026-11-09T17:20:07.639Z";
-    const reused = { count: 16, from: "2026-11-09T17:09:47.298Z" };
+    const reused = { count: 16, total: 34 };
     const read = { source: "runs", state: "read", startedAt };
     const cut = {
       source: "lifecycle",
@@ -428,10 +428,10 @@ describe("sweep progress", () => {
     expect(withSource({ ...read, reused }).ok).toBe(true);
     expect(withSource({ ...cut, reused }).ok).toBe(true);
     for (const invalid of [
-      { ...read, reused: { count: 0, from: reused.from } },
-      { ...read, reused: { ...reused, from: startedAt } },
+      { ...read, reused: { ...reused, count: 0 } },
+      { ...read, reused: { count: 16 } },
       { ...read, reused: { ...reused, extra: true } },
-      { ...cut, reused: { ...reused, count: 70 } },
+      { ...cut, reused: { ...reused, count: 35 } },
       { source: "radar", state: "skipped", code: "cadence", reason: "not due", reused },
     ]) {
       expect(withSource(invalid).ok).toBe(false);
