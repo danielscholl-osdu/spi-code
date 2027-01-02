@@ -451,14 +451,14 @@ it.each([
     "failed, data kept",
     "upstream",
     "bad",
-    `failed · showing ${clock(20)}`,
+    `failed · 1\u00a0s · showing ${clock(20)}`,
     `Read failed, kept data observed ${clock(20)}, 20 min before the sweep ended, complete.`,
   ],
   [
     "failed, nothing kept",
     "radar",
     "bad",
-    "failed · nothing kept",
+    "failed · 1\u00a0s · nothing kept",
     "Read failed, nothing kept, not observed, complete.",
   ],
 ] as const)(

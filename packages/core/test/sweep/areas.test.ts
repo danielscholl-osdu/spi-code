@@ -894,6 +894,63 @@ test("every command of a sweep runs while a source says it is reading", async ()
   expect(unlisted).toEqual([]);
 });
 
+test("a release PR's body read between releases reads is listed under Release lines", async () => {
+  const h = harness();
+  const head = "c".repeat(40);
+  let open = false;
+  let reading: string | undefined;
+  const bodies: (string | undefined)[] = [];
+  h.setRoute((cmd, args) => {
+    if (cmd !== "gh" || !open) return undefined;
+    if (args.some((arg) => arg.includes("/pulls/41"))) {
+      bodies.push(reading);
+      return {
+        stdout: JSON.stringify({ state: "open", sha: head, body: "* synthetic\n" }),
+        stderr: "",
+        exit: 0,
+      };
+    }
+    if (!args.some((arg) => arg.startsWith("query=") && arg.includes("r_fork0:"))) return undefined;
+    const release = {
+      number: 41,
+      title: "chore(main): release 1.1.0",
+      url: "https://github.com/owner/partition/pull/41",
+      createdAt: START,
+      updatedAt: START,
+      isDraft: false,
+      baseRefName: "main",
+      headRefName: "release-please--branches--main",
+      headRefOid: head,
+    };
+    const r_fork0 = {
+      nameWithOwner: "owner/partition",
+      url: "https://github.com/owner/partition",
+      pullRequests: { totalCount: 1, nodes: [release] },
+    };
+    const spicodeBudget = { cost: 2, remaining: 4000, resetAt: "2099-01-01T00:00:00Z" };
+    return { stdout: JSON.stringify({ data: { r_fork0, spicodeBudget } }), stderr: "", exit: 0 };
+  });
+  const calls: SweepProgress[] = [];
+  const sweeper = createSweeper({
+    ...h.options,
+    progress: (event) => {
+      calls.push(event);
+      if (event.kind === "source") reading = event.state === "reading" ? event.source : undefined;
+    },
+  });
+  await sweeper.sweep();
+  open = true;
+  calls.length = 0;
+  h.advance(SWEEP_MS);
+  await sweeper.sweep();
+  expect(bodies).toEqual(["releases"]);
+  expect(
+    calls.flatMap((event) =>
+      event.kind === "source" && event.source === "releases" ? [event.state] : [],
+    ),
+  ).toEqual(["reading", "read"]);
+});
+
 test("the collector reports releases in sweep order, including cadence skips and failed reads", async () => {
   const h = harness();
   const calls: SweepProgress[] = [];

@@ -8,7 +8,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { clockTime } from "../../time.js";
 import { SweepSources } from "./SweepSources.js";
 import { after, midSweep, SWEEP_START } from "./test-helper.js";
-import { failedCount } from "./words.js";
+import { failedCount, sourceOutcome } from "./words.js";
 
 const cleanups: (() => Promise<void>)[] = [];
 
@@ -90,7 +90,7 @@ it("draws twelve rows in sweep order in the Evidence names, what each reads and 
     "read · 12\u00a0s",
     "read · 6\u00a0s · 2 reads failed",
     `waits for GitHub budget · after ${clock("2026-11-09T09:10:00Z")}`,
-    "failed",
+    "failed · 1\u00a0s",
     "reading · 14\u00a0s",
     "waiting",
     "waiting",
@@ -359,4 +359,15 @@ it("marks not-due and put-off sources, with a put-off reason on the next line", 
     "Read less often.",
   );
   expect(container.querySelector(".sweep-meta")?.textContent).toBe("2\u00a0min 10\u00a0s so far");
+});
+
+it("says how long a source that gave no read had been reading", () => {
+  const times = { source: "history", startedAt: after(0), endedAt: after(40) };
+  const text = (source: Parameters<typeof sourceOutcome>[0]) => sourceOutcome(source, 0).text;
+  expect(text({ ...times, state: "failed", code: "other", reason: "Timed out." })).toBe(
+    "failed · 40\u00a0s",
+  );
+  expect(text({ ...times, state: "deferred", code: "throttled", reason: "Slow down." })).toBe(
+    "put off · 40\u00a0s",
+  );
 });

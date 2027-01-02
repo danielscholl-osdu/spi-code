@@ -151,6 +151,9 @@ export function sourceOutcome(
 ): SourceOutcome {
   const took = (startedAt?: string, endedAt?: string) =>
     startedAt && endedAt ? ` · ${duration(Date.parse(endedAt) - Date.parse(startedAt))}` : "";
+  // A row that gave no read says its time only once there is one to account for.
+  const spent = (startedAt?: string, endedAt?: string) =>
+    Date.parse(endedAt ?? "") - Date.parse(startedAt ?? "") >= 1000 ? took(startedAt, endedAt) : "";
   switch (source.state) {
     case "waiting":
       return { mark: "○", tone: "wait", text: "waiting" };
@@ -178,13 +181,20 @@ export function sourceOutcome(
     }
     case "deferred": {
       const after = source.resumeAt ? { after: source.resumeAt } : {};
+      const time = spent(source.startedAt, source.endedAt);
       return source.code === "budget"
-        ? { mark: "–", tone: "warn", text: "waits for GitHub budget", ...after }
-        : { mark: "–", tone: "warn", text: "put off", ...after, why: source.reason };
+        ? { mark: "–", tone: "warn", text: `waits for GitHub budget${time}`, ...after }
+        : { mark: "–", tone: "warn", text: `put off${time}`, ...after, why: source.reason };
     }
     case "skipped":
       return skippedOutcome(source, last);
     case "failed":
-      return { mark: "✕", tone: "bad", text: "failed", why: source.reason, code: source.code };
+      return {
+        mark: "✕",
+        tone: "bad",
+        text: `failed${spent(source.startedAt, source.endedAt)}`,
+        why: source.reason,
+        code: source.code,
+      };
   }
 }

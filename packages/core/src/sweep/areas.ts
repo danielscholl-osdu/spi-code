@@ -593,7 +593,7 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
         notify = progress;
         try {
           const records = await readRolloutPage(input, { budget: account });
-          // No records and no put-off template means there is no template change to follow.
+          // With no template change to follow, or every fork settled, it asked nothing.
           if (records) ended("rollout", records);
           else notRead("rollout", "template");
         } catch (error) {
@@ -652,9 +652,13 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       } else {
         const open = facts.github.data?.repos;
         const bodies = open ? unreadBodies(ctx, open, cache.releases.bodies).length : 0;
-        if (open && bodies > 0 && !throttledReason() && planned("release bodies", bodies)?.kind === "run")
-          await releaseReader().readNewBodies(open);
-        progress?.({
+        if (open && bodies > 0 && !throttledReason() && planned("release bodies", bodies)?.kind === "run") {
+          const reader = releaseReader();
+          await source("releases", async () => {
+            await reader.readNewBodies(open);
+            return reader.records;
+          }, () => reader.records);
+        } else progress?.({
           kind: "source", source: "releases", state: "skipped",
           endedAt: clock.now().toISOString(), code: "cadence", reason: "not due",
         });

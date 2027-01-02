@@ -187,7 +187,7 @@ function evidenceOutcome(
     return {
       outcome: {
         ...outcome,
-        text: envelope ? `failed · ${keptData(envelope, now)}` : "failed",
+        text: envelope ? `${outcome.text} · ${keptData(envelope, now)}` : outcome.text,
         ...(why ? { why } : {}),
       },
       title,

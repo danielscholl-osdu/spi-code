@@ -160,10 +160,16 @@ function settledRow(row: RolloutPageFork, facts: Facts, repo: string, target: Ef
 
 const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 
+/** Promise.all that lets every read finish before it throws, so none runs on after its caller. */
+async function allRead<const T extends readonly unknown[]>(reads: T) {
+  await Promise.allSettled(reads);
+  return Promise.all(reads);
+}
+
 /**
  * What the rollout page needs beside the sweep, for every fork, or for `repos` alone, whose pull requests, runs
  * and proofs are then read again too. A fork whose read fails keeps its last row and that row's time.
- * Returns what it read, one record per fork it asked about, or undefined with no template target.
+ * Returns a record for each thing it asked GitHub, or undefined when it asked nothing.
  */
 export async function readRolloutPage(
   input: SweepInput<CollectorCache>,
@@ -188,12 +194,15 @@ export async function readRolloutPage(
   let tree = kept?.tree;
   let templateMain = facts.github.data?.repos[TEMPLATE_REPO]?.head?.sha;
   if (repos) templateMain = await readRolloutTemplateMain(gh);
-  try {
-    tree ??= Object.fromEntries(Object.entries(await readTree(gh, TEMPLATE_REPO, target.sha))
-      .filter(([path]) => consequenceOf(path, synced) !== null));
-  } catch (error) {
-    // Without it no pull request is proved, and the next read asks again.
-    records.push(record(TEMPLATE_REPO, "rollout-tree", error));
+  if (!tree) {
+    try {
+      tree = Object.fromEntries(Object.entries(await readTree(gh, TEMPLATE_REPO, target.sha))
+        .filter(([path]) => consequenceOf(path, synced) !== null));
+      records.push(record(TEMPLATE_REPO, "rollout-tree"));
+    } catch (error) {
+      // Without it no pull request is proved, and the next read asks again.
+      records.push(record(TEMPLATE_REPO, "rollout-tree", error));
+    }
   }
   const moved: { repo: string; pr: PrFact }[] = [];
   await pool(ctx.fleet.forks.filter(({ repo }) => !repos || repos.includes(repo)), GITHUB_READS_AT_ONCE, async ({ repo }) => {
@@ -204,7 +213,7 @@ export async function readRolloutPage(
       return;
     }
     try {
-      const [pulls, sync, validation, pullRead] = await Promise.all([
+      const [pulls, sync, validation, pullRead] = await allRead([
         readPulls(gh, repo, Date.parse(target.at), now, before),
         readRunsSince(gh, repo, SYNC_TEMPLATE_WORKFLOW, target.at),
         readRunsSince(gh, repo, "validate.yml", target.at),
@@ -222,7 +231,7 @@ export async function readRolloutPage(
         if (pull.state !== "OPEN" || !carriesTemplateTarget(effective, pull.marker) || !tree ||
           pull.exact?.base === pulls.main || evidence?.pathRead !== "complete" || evidence.forkHead !== pulls.main) continue;
         delete pull.exact;
-        const [base, head] = await Promise.all([readTree(gh, repo, pulls.main), readTree(gh, repo, pull.headSha)]);
+        const [base, head] = await allRead([readTree(gh, repo, pulls.main), readTree(gh, repo, pull.headSha)]);
         const differs = differsFromTemplate({ base, head, template: tree, synced, sync: evidence });
         if (differs) pull.exact = { base: pulls.main, differs };
       }
@@ -237,16 +246,21 @@ export async function readRolloutPage(
     }
     if (!repos && due(usual[repo]?.at, USUAL_EVERY_MS, now, false)) {
       try {
-        const [syncs, checks, mains] = await Promise.all(
-          (["sync", "checks", "main"] as const).map((step) => readPhaseRunDurations(gh, repo, step)));
+        const [syncs, checks, mains] = await allRead([
+          readPhaseRunDurations(gh, repo, "sync"),
+          readPhaseRunDurations(gh, repo, "checks"),
+          readPhaseRunDurations(gh, repo, "main"),
+        ]);
         const of = (values: readonly number[] | undefined) => values?.length ? median(values) : undefined;
         const [a, b, c] = [of(syncs), of(checks), of(mains)];
         usual[repo] = {
           at: now.toISOString(),
           ...(a ? { sync: a } : {}), ...(b ? { checks: b } : {}), ...(c ? { main: c } : {}),
         };
-      } catch {
+        records.push(record(repo, "rollout-durations"));
+      } catch (error) {
         // The last times stand, and the next sweep asks again.
+        records.push(record(repo, "rollout-durations", error));
       }
     }
   });
@@ -273,5 +287,5 @@ export async function readRolloutPage(
     ...(Object.keys(failing).length ? { failing: live(failing) } : {}),
     usual: live(usual),
   };
-  return records;
+  return records.length ? records : undefined;
 }

@@ -67,8 +67,15 @@ let calls: string[];
 /** How many minutes each successful run took, by the query that lists them. */
 let took: Record<string, number[]>;
 let now: Date;
+/** Paths answered with HTTP 502, and paths answered only after a timer, counted while waiting. */
+let failing: RegExp | undefined;
+let slow: RegExp | undefined;
+let waiting: number;
 
 beforeEach(() => {
+  failing = undefined;
+  slow = undefined;
+  waiting = 0;
   facts = capturedLiveFacts();
   landFix(facts, "2026-12-10T10:00:00Z", T);
   now = LIVE_NOW;
@@ -98,6 +105,12 @@ const exec: Exec = {
   async runJSON<T>(_cmd: string, args: string[]) {
     const path = args[1] ?? "";
     calls.push(path);
+    if (failing?.test(path)) return { ok: false as const, error: "HTTP 502", code: 1 };
+    if (slow?.test(path)) {
+      waiting++;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      waiting--;
+    }
     const sha = /\/git\/trees\/(\w+)/.exec(path)?.[1];
     if (sha === undefined) {
       const minutes = took[path];
@@ -523,4 +536,52 @@ test("a Done fork is read again once the sweep shows a newer attempt or run on m
   expect(await reads([{ ...run, id: 8, createdAt: later }, run])).toBe(true);
   const running = { ...run, id: 9, status: "in_progress" };
   expect(await reads([run], { ...settled, validation: [run, running] })).toBe(true);
+});
+
+test("a duration read that fails is on the record", async () => {
+  failing = /status=success/;
+  await read();
+  expect(made?.filter(({ failure }) => failure !== undefined)).toEqual([
+    expect.objectContaining({ source: REPO, object: "rollout-durations" }),
+  ]);
+});
+
+test("a fork that fails is not left with reads still running", async () => {
+  failing = /sync-template\.yml/;
+  slow = /validate\.yml/;
+  await read();
+  expect(waiting).toBe(0);
+});
+
+test("a settled fork asks nothing and makes no record", async () => {
+  await read();
+  const page = required(facts.rolloutPage);
+  const row = required(page.forks[REPO]);
+  const pulls = row.pulls.map((one) => ({
+    ...one,
+    state: "MERGED",
+    mergedAt: LIVE_NOW.toISOString(),
+    mergeSha: HEAD,
+  }));
+  const run = {
+    id: 7,
+    name: "Validation",
+    path: ".github/workflows/validate.yml",
+    event: "push",
+    status: "completed",
+    conclusion: "success",
+    createdAt: LIVE_NOW.toISOString(),
+    updatedAt: LIVE_NOW.toISOString(),
+    branch: "main",
+    sha: HEAD,
+    title: "run",
+    url: `https://github.com/${REPO}/actions/runs/7`,
+    attempt: 1,
+  };
+  Object.assign(required(facts.github.data?.repos[REPO]), { marker: T, prs: [] });
+  required(facts.runs.data?.[REPO]).main = [run];
+  facts.rolloutPage = { ...page, forks: { [REPO]: { ...row, pulls, validation: [run] } } };
+  calls = [];
+  await read();
+  expect([calls, made]).toEqual([[], undefined]);
 });
