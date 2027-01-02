@@ -125,6 +125,7 @@ function harness() {
     nativeTheme: { shouldUseDarkColors: false },
     powerMonitor: new EventEmitter(),
     powerSaveBlocker: { start: vi.fn(() => 23), stop: vi.fn() },
+    screen: { getPrimaryDisplay: () => ({ workAreaSize: { width: 1728, height: 1079 } }) },
     shell: { openExternal: vi.fn(async () => {}) },
     utilityProcess: { fork: vi.fn(() => host) },
     loadFile,

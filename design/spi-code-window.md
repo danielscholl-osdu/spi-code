@@ -53,6 +53,8 @@ Top to bottom: its part of the top row; Find or ask (⌘K) with the New thread b
 
 The centre keeps at least 520 px, and a thread's conversation keeps at least 480 px beside its side panel. The window is never narrower than 740 px.
 
+The window opens at 1240 by 840 px, held inside the screen's work area: the narrowest width where Today's flow and tab row each sit on one line beside the sidebar at its default width. Narrower, the flow folds Main and Environment under its lanes and the tab row scrolls.
+
 | Pane | Default | Least | Most | Double-click |
 |---|---|---|---|---|
 | Sidebar | 232 px | 200 px | 320 px | Back to 232 px |

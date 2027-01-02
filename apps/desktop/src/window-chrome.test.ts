@@ -6,10 +6,17 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import {
   bindTitleBarAppearance,
+  openingWindowSize,
   TITLEBAR_HEIGHT,
   WINDOW_APPEARANCE_CHANNEL,
   windowTitleBarOptions,
 } from "./window-chrome.js";
+
+it("opens at 1240 by 840, held inside a smaller screen's work area", () => {
+  expect(openingWindowSize({ width: 1728, height: 1079 })).toEqual({ width: 1240, height: 840 });
+  expect(openingWindowSize({ width: 1366, height: 728 })).toEqual({ width: 1240, height: 728 });
+  expect(openingWindowSize({ width: 1024, height: 700 })).toEqual({ width: 1024, height: 700 });
+});
 
 it("insets the macOS traffic lights in the middle of the title bar, with no overlay", () => {
   for (const dark of [true, false])

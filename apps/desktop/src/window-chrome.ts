@@ -30,6 +30,17 @@ const TITLEBAR_COLOR = "#01000000"; // #00000000 does not work correctly on Linu
 const TITLEBAR_LIGHT_SYMBOL_COLOR = "#1f2937";
 const TITLEBAR_DARK_SYMBOL_COLOR = "#f8fafc";
 
+/** The narrowest window where Today's flow and tab row each fit on one line beside the default sidebar. */
+export const DEFAULT_WINDOW_SIZE = { width: 1240, height: 840 } as const;
+
+/** The size a window first opens at, held inside the screen's work area. */
+export function openingWindowSize(workArea: { width: number; height: number }) {
+  return {
+    width: Math.min(DEFAULT_WINDOW_SIZE.width, workArea.width),
+    height: Math.min(DEFAULT_WINDOW_SIZE.height, workArea.height),
+  };
+}
+
 export type WindowTitleBarOptions = Pick<
   BrowserWindowConstructorOptions,
   "titleBarOverlay" | "titleBarStyle" | "trafficLightPosition"

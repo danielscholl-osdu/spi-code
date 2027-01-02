@@ -25,6 +25,7 @@ import {
   nativeTheme,
   powerMonitor,
   powerSaveBlocker,
+  screen,
   shell,
   type UtilityProcess,
   utilityProcess,
@@ -50,7 +51,11 @@ import { createSweepTray, trayChannel } from "./tray.js";
 import { addUpdateMenu, bindDesktopUpdates } from "./updates/desktop.js";
 import { installFailureReason } from "./updates/install-failure.js";
 import { focusSweep, wakeSweep } from "./wake.js";
-import { bindTitleBarAppearance, windowTitleBarOptions } from "./window-chrome.js";
+import {
+  bindTitleBarAppearance,
+  openingWindowSize,
+  windowTitleBarOptions,
+} from "./window-chrome.js";
 import { showDestination, showsRollout } from "./window-navigation.js";
 
 type RunningJobs = NonNullable<Awaited<ReturnType<ReturnType<typeof trayChannel>["runningJobs"]>>>;
@@ -355,9 +360,11 @@ export function createDesktop({
       : app.getPath("userData");
     mkdirSync(dataDir, { recursive: true });
     storePath = join(dataDir, "runs.sqlite");
+    const opening = smoke
+      ? { width: 1280, height: 800 }
+      : openingWindowSize(screen.getPrimaryDisplay().workAreaSize);
     const window = new BrowserWindow({
-      width: smoke ? 1280 : 900,
-      height: smoke ? 800 : 650,
+      ...opening,
       minWidth: 740,
       useContentSize: true,
       show: !smoke,
