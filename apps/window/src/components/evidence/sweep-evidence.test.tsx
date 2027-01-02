@@ -806,17 +806,17 @@ it("keeps not-due sources neutral and says a read reused older data, in the 11:1
     expect(article.querySelector(".evidence-line")?.textContent).toBe("2 areas incomplete");
     expect(sourceRows(article)).toEqual([
       ["Sign-in", "ok", "read · 2\u00a0s"],
-      ["Fleet membership", "ok", "read · <1\u00a0s · cached from 14\u00a0min ago"],
+      ["Fleet membership", "ok", "read · <1\u00a0s · 13 of 13 reads cached"],
       ["GitHub issues and PRs", "ok", "read · 9\u00a0s"],
-      ["Workflow runs", "ok", "read · 14\u00a0s · cached from 14\u00a0min ago"],
+      ["Workflow runs", "ok", "read · 14\u00a0s · 16 of 34 reads cached"],
       ["Run approvals", "ok", "read · 6\u00a0s"],
       [
         "Stack lifecycle runs",
         "warn",
-        "read · 3\u00a0s · 1 job log cut short; rest read · cached from 13\u00a0min ago",
+        "read · 3\u00a0s · 1 job log cut short; rest read · 65 of 69 reads cached",
       ],
-      ["Template", "ok", "read · <1\u00a0s · cached from 13\u00a0min ago"],
-      ["Run details", "ok", "read · <1\u00a0s · cached from 8\u00a0min ago"],
+      ["Template", "ok", "read · <1\u00a0s · 4 of 4 reads cached"],
+      ["Run details", "ok", "read · <1\u00a0s · 2 of 2 reads cached"],
       ["Upstream GitLab", "idle", "not due · last read 13\u00a0min ago"],
       [
         "Upstream radar",
@@ -1530,7 +1530,7 @@ type FeedModule = {
 };
 const load = <T,>(path: string) => import(/* @vite-ignore */ path) as Promise<T>;
 
-it("says a live later sweep's cached read reused older reads and pairs no old age with a fresh read", async () => {
+it("counts a live later sweep's cached reads and gives no old age for the source", async () => {
   const [{ Sweeper }, core, { SweepProgressFeed }] = await Promise.all([
     load<SweeperModule>("../../../../../packages/core/src/sweep/sweeper.js"),
     load<CoreModule>("../../../../../packages/core/src/index.js"),
@@ -1587,10 +1587,7 @@ it("says a live later sweep's cached read reused older reads and pairs no old ag
     ...snapshot(areas({}, { observedAt: earlier })),
     sweptAt: earlier,
   };
-  for (const [observed, words] of [
-    [false, "16\u00a0min ago"],
-    [true, clockTime(earlier, { now: clock, hint: false })],
-  ] as const) {
+  for (const observed of [false, true]) {
     const view = await render(
       <SweepEvidence
         snapshot={older}
@@ -1602,7 +1599,7 @@ it("says a live later sweep's cached read reused older reads and pairs no old ag
     );
     try {
       const rows = new Map(sourceRows(view.container).map(([name, , outcome]) => [name, outcome]));
-      expect(rows.get("Workflow runs")).toBe(`read · 9\u00a0s · cached from ${words}`);
+      expect(rows.get("Workflow runs")).toBe("read · 9\u00a0s · 1 of 2 reads cached");
       expect(rows.get("Run approvals")).toBe("read · 9\u00a0s");
     } finally {
       await view.cleanup();
@@ -1612,8 +1609,7 @@ it("says a live later sweep's cached read reused older reads and pairs no old ag
 
 it("says on the Evidence page once the snapshot holds a reused read, even one cut or partly failed, that it was cached", async () => {
   const { body, list, now: at } = sweep1119();
-  const from = new Date(Date.parse(list.startedAt) - 16 * 60_000).toISOString();
-  const reused = { count: 1, from };
+  const reused = { count: 1, total: 5 };
   const sources = list.sources.map((source) =>
     source.source === "template" && source.state === "read"
       ? { ...source, reused }
@@ -1632,10 +1628,10 @@ it("says on the Evidence page once the snapshot holds a reused read, even one cu
   );
   try {
     const rows = new Map(sourceRows(view.container).map(([name, , outcome]) => [name, outcome]));
-    const cached = `cached from ${clockTime(from, { now: at, hint: false })}`;
+    const cached = "1 of 5 reads cached";
     expect(rows.get("Template")).toBe(`read · <1\u00a0s · ${cached}`);
     expect(rows.get("Workflow runs")).toContain(` · ${cached}`);
-    expect(rows.get("Stack lifecycle runs")).toMatch(/ read · cached from \d\d:\d\d$/);
+    expect(rows.get("Stack lifecycle runs")).toMatch(/ read · 65 of 69 reads cached$/);
     expect(rows.get("Run approvals")).toBe("read · 6\u00a0s");
   } finally {
     await view.cleanup();

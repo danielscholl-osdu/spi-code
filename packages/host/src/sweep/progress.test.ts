@@ -734,13 +734,13 @@ it("keeps a not-due source's last cut read, in the recorded radar's words", asyn
   });
 });
 
-it("keeps the reads a read or cut source reused, and drops a reuse that does not predate the read", () => {
+it("keeps the reuse counts of a read or cut source, and drops a count above its total", () => {
   const onError = vi.fn();
   const feed = new SweepProgressFeed({ timers, now: () => epoch, onError });
   feed.begin(false, null);
   const startedAt = new Date(epoch).toISOString();
   const endedAt = new Date(epoch + 9_000).toISOString();
-  const reused = { count: 2, from: new Date(epoch - 960_000).toISOString() };
+  const reused = { count: 2, total: 3 };
   const cut = { kind: "cut", reason: "Job log character limit", read: 64, total: 92 } as const;
   for (const source of ["runs", "lifecycle"] as const)
     feed.report({ kind: "source", source, state: "reading", startedAt });
@@ -764,7 +764,7 @@ it("keeps the reads a read or cut source reused, and drops a reuse that does not
     source: "approvals",
     state: "read",
     endedAt,
-    reused: { count: 1, from: startedAt },
+    reused: { count: 2, total: 1 },
   });
   expect(entry("approvals")).toEqual({ source: "approvals", state: "reading", startedAt });
   expect(onError).toHaveBeenCalledOnce();
