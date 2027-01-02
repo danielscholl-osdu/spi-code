@@ -1,6 +1,7 @@
 // Copyright 2026, Daniel Scholl
 // SPDX-License-Identifier: MIT
 
+import { saysThrottled } from "@spi-code/contracts";
 import { z } from "zod";
 import { githubUrl, TEMPLATE_REPO } from "../config.js";
 import type { CoreContext } from "../context.js";
@@ -22,12 +23,13 @@ import {
   releaseMarkerSchema,
   rulesValueSchema,
 } from "./borrow.js";
+import { GITHUB_READS_AT_ONCE } from "./github-read.js";
 import { dependabotChanged } from "../model/next-sync.js";
 import { semverCmp } from "../model/stack.js";
 import { consequenceOf } from "../model/template.js";
 import { isTemplateProofCandidate, templateProofKey, templateProofObject } from "../model/template-proof.js";
 import { usedAtSchema } from "./recency.js";
-import { errorText, short } from "../util.js";
+import { errorText, pool, short } from "../util.js";
 
 const commitSchema = z.object({
   sha: z.string(), parents: z.array(z.string()), message: z.string(),
@@ -251,6 +253,7 @@ function templateReader(now: Date, stored: unknown) {
   const parsed = templateStateSchema.safeParse(stored);
   const state: TemplateState = parsed.success ? { ...parsed.data } : {};
   const reads: ReadRecord[] = [];
+  let throttle: string | undefined;
   const invalid = (object: string, failure: string) => reads.push({
     source: "persist", object, observedAt, completeness: { kind: "complete" }, failure,
   });
@@ -274,6 +277,7 @@ function templateReader(now: Date, stored: unknown) {
       }
     }
     try {
+      if (throttle) throw new Error(throttle);
       const loaded = await load();
       const value = schema.parse(loaded.value);
       const record: ReadRecord = {
@@ -284,12 +288,17 @@ function templateReader(now: Date, stored: unknown) {
       reads.push(record);
       return value;
     } catch (error) {
+      let failure = errorText(error) || "Unknown error";
+      if (error instanceof ForgeError && (error.kind === "throttle" || /\bHTTP 429\b/.test(failure))) {
+        failure = saysThrottled(failure) ? failure : `GitHub throttled the read (${failure})`;
+      }
+      if (saysThrottled(failure)) throttle ??= failure;
       const last = cached?.record ?? retained;
       const retainedFrom = last?.retainedFrom ?? (last?.failure === undefined ? last?.observedAt : undefined);
       const record: ReadRecord = {
         source: TEMPLATE_REPO, object, observedAt,
         completeness: last?.completeness ?? { kind: "complete" },
-        failure: errorText(error) || "Unknown error",
+        failure,
         ...(retainedFrom ? { retainedFrom } : {}),
       };
       reads.push(record);
@@ -675,13 +684,12 @@ export async function readTemplate(
 }
 
 async function readProofs(gh: Gh, read: Reader, proofPrs: readonly { repo: string; pr: PrFact }[]) {
-  const proofs: Record<string, TemplateProofFact> = {};
   const viewerObject = templateProofObject(TEMPLATE_REPO, "viewer", "viewer");
   const viewer = await read(viewerObject, z.string(), async () => ({
     value: z.object({ login: z.string() }).parse(await gh.rest("user")).login,
   }), undefined, viewerObject, false, true);
 
-  for (const { repo, pr } of proofPrs) {
+  const proofs = await pool(proofPrs, GITHUB_READS_AT_ONCE, async ({ repo, pr }) => {
     const pullObject = templateProofObject(repo, pr.number, "pull");
     const pull = await read(pullObject, proofPullSchema, async () => {
       const ref = z.object({
@@ -712,7 +720,7 @@ async function readProofs(gh: Gh, read: Reader, proofPrs: readonly { repo: strin
         },
       };
     }, undefined, pullObject, false, true);
-    if (!pull) continue;
+    if (!pull) return undefined;
 
     const deltaObject = templateProofObject(
       repo,
@@ -1026,9 +1034,11 @@ async function readProofs(gh: Gh, read: Reader, proofPrs: readonly { repo: strin
         owner: [viewerObject, codeownersObject, ...membershipObjects],
       },
     };
-    proofs[templateProofKey(repo, pr.number)] = proof;
-  }
-  return proofs;
+    return proof;
+  });
+  return Object.fromEntries(proofs.flatMap((proof) =>
+    proof ? [[templateProofKey(proof.repo, proof.number), proof]] : [],
+  ));
 }
 
 /** The pull requests' proofs read again, over the reads the sweep keeps. */

@@ -19,6 +19,8 @@ The timeline's line is main's first-parent chain, joined from two kinds of read:
 GitHub CLI emits its merge acknowledgment on stderr only with terminal output enabled. Capture it from the send so the lookup can distinguish that card's receipt from a merge observed under the same account. [GitHub CLI 2.107.0 merge output](https://github.com/cli/cli/blob/v2.107.0/pkg/cmd/pr/merge/merge.go#L324-L349)
 Template merge evidence binds the existing GraphQL pull list to the per-PR REST proof. The queue requirement (`isMergeQueueEnabled`) and queue entry (`mergeQueueEntry { id }`) add fields to that list and cost zero additional requests each per sweep. The rules read requests one page of 100 in its existing REST call and holds a full page as unread. A combined commit status reports only the latest result per context, so a legacy status alone cannot prove an unpinned source.
 
+On 2027-01-02, a read-only warm-cache Template comparison on the same Mac with 17 open sync PRs took 136.6 s with serial proofs and 41.7 s with four proofs in flight. Both runs made 116 gh calls and returned identical proof values. The 103 live proof calls accounted for 118.7 s of the serial run, with another 17.8 s resolving release tags. The measurement used the same copied sweep snapshot and a read-only GraphQL viewer lookup in each run.
+
 A merge charge can outlive the five-run Validation window, so the lookup keeps GitHub's merge timestamp for comparison with later main pushes when the PR has also left the pull history.
 
 `spi_template` counts an applied card as merged only until the fork's own `pastPrs` read covers the merge. A fork read again between sweeps asks for main's marker, the open list and the past list in one request and saves all three or none.

@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: MIT
 
 import { readFileSync } from "node:fs";
+import { setImmediate } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import { parsePr } from "../../src/collect/github-parse.js";
 import { readTemplateProofs } from "../../src/collect/template.js";
 import { SWEEP_MS } from "../../src/config.js";
-import { RecordingExec } from "../../src/exec/index.js";
+import { type ExecOutput, RecordingExec } from "../../src/exec/index.js";
 import { Gh } from "../../src/forge.js";
 import { heldGates } from "../../src/model/template.js";
 import { evaluateTemplateMerge, type TemplateMergeInput } from "../../src/model/template-merge.js";
-import { templateProofKey } from "../../src/model/template-proof.js";
+import { templateProofKey, templateReadCurrent } from "../../src/model/template-proof.js";
 import { required } from "../live-template.js";
 
 // Read-only captures from Azure/osdu-spi-crs-catalog #94 and #92 and
@@ -26,30 +27,41 @@ const now = new Date("2026-12-19T15:30:00Z");
 const at = now.toISOString();
 const fileText = ["--jq", '{text: (.content | gsub("\\n"; "") | @base64d)}'];
 
-async function collect(capture: Capture = captures["crs-catalog-94"], allAttempts?: unknown) {
-  const repo = capture.pr.baseRepository.nameWithOwner;
+function proofRoutes(capture: Capture, repo: string, allAttempts?: unknown) {
   const pr = parsePr(repo, capture.pr);
   const baseSha = required(pr.baseSha);
   const prefix = `repos/${repo}`;
   const checkRuns = `${prefix}/commits/${pr.headSha}/check-runs`;
-  const routes = {
-    user: { login: "fixture-operator" },
-    [`${prefix}/pulls/${pr.number}`]: capture.pull,
-    [`${prefix}/pulls/${pr.number}/reviews?per_page=100&page=1`]: capture.reviews,
-    [`${prefix}/compare/${baseSha}...${pr.headSha}`]: capture.compare,
-    ...Object.fromEntries(
-      Object.entries(capture.trees).map(([sha, tree]) => [
-        `${prefix}/git/trees/${sha}?recursive=1`,
-        tree,
-      ]),
-    ),
-    [`${prefix}/rules/branches/main?per_page=100&page=1`]: capture.rules,
-    [`${checkRuns}?filter=latest&per_page=100&page=1`]: capture.latest,
-    [`${checkRuns}?filter=all&per_page=100&page=1`]: allAttempts,
-    [`${prefix}/commits/${pr.headSha}/status?per_page=100&page=1`]: capture.statuses,
+  return {
+    pr,
+    routes: {
+      [`${prefix}/pulls/${pr.number}`]: capture.pull,
+      [`${prefix}/pulls/${pr.number}/reviews?per_page=100&page=1`]: capture.reviews,
+      [`${prefix}/compare/${baseSha}...${pr.headSha}`]: capture.compare,
+      ...Object.fromEntries(
+        Object.entries(capture.trees).map(([sha, tree]) => [
+          `${prefix}/git/trees/${sha}?recursive=1`,
+          tree,
+        ]),
+      ),
+      [`${prefix}/rules/branches/main?per_page=100&page=1`]: capture.rules,
+      [`${checkRuns}?filter=latest&per_page=100&page=1`]: capture.latest,
+      [`${checkRuns}?filter=all&per_page=100&page=1`]: allAttempts,
+      [`${prefix}/commits/${pr.headSha}/status?per_page=100&page=1`]: capture.statuses,
+    },
   };
+}
+
+async function collect(capture: Capture = captures["crs-catalog-94"], allAttempts?: unknown) {
+  const repo = capture.pr.baseRepository.nameWithOwner;
+  const { pr, routes } = proofRoutes(capture, repo, allAttempts);
+  const baseSha = required(pr.baseSha);
+  const prefix = `repos/${repo}`;
+  const checkRuns = `${prefix}/commits/${pr.headSha}/check-runs`;
   // As gh would send them: a route with no value is one GitHub does not serve.
-  const served: Record<string, unknown> = JSON.parse(JSON.stringify(routes));
+  const served: Record<string, unknown> = JSON.parse(
+    JSON.stringify({ user: { login: "fixture-operator" }, ...routes }),
+  );
   const calls: unknown[] = [];
   const exec = new RecordingExec(
     async (command, args, options) => {
@@ -106,6 +118,129 @@ async function collect(capture: Capture = captures["crs-catalog-94"], allAttempt
     now: +now,
   };
 }
+
+const liveProofReads = ["pull", "rules", "reviews", "checks", "statuses", "membership"];
+
+function proofBatch() {
+  const capture = captures["crs-catalog-94"];
+  const routes: Record<string, unknown> = {
+    user: { login: "fixture-operator" },
+    "orgs/fixture/teams/owners/memberships/fixture-operator": { state: "active" },
+  };
+  const pulls = Array.from({ length: 5 }, (_, i) => {
+    const repo = `fixture/fork-${i}`;
+    const fork = proofRoutes(capture, repo);
+    Object.assign(routes, fork.routes, {
+      [`repos/${repo}/contents/.github/CODEOWNERS?ref=${required(fork.pr.baseSha)}`]: {
+        text: "* @fixture/owners",
+      },
+    });
+    return { repo, pr: fork.pr };
+  });
+  const answer = (path: string) => ({ stdout: JSON.stringify(routes[path]), stderr: "", exit: 0 });
+  const gh = (route: (path: string) => Promise<ExecOutput> = async (path) => answer(path)) =>
+    new Gh(
+      new RecordingExec(
+        (_cmd, [, path = ""]) => route(path),
+        () => {},
+      ),
+    );
+  return { pulls, answer, gh };
+}
+
+describe("template proof requests", () => {
+  it("bounds concurrent requests and reads all moving proof again on the next sweep", async () => {
+    const { pulls, answer, gh } = proofBatch();
+    const calls: string[] = [];
+    let resume = () => {};
+    const firstWave = new Promise<void>((resolve) => {
+      resume = resolve;
+    });
+    let paused = true;
+    let active = 0;
+    let peak = 0;
+    const client = gh(async (path) => {
+      calls.push(path);
+      if (path !== "user") {
+        peak = Math.max(peak, ++active);
+        if (paused) await firstWave;
+        active--;
+      }
+      return answer(path);
+    });
+    const pending = readTemplateProofs(client, pulls, now, {});
+    await setImmediate();
+    const firstWaveSize = active;
+    paused = false;
+    resume();
+    const first = await pending;
+    expect(firstWaveSize).toBe(4);
+    expect(peak).toBe(4);
+    expect(Object.values(first.proofs)).toHaveLength(pulls.length);
+
+    const liveCalls = calls
+      .splice(0)
+      .filter((path) => !/\/(compare|git\/trees|contents)\//.test(path));
+    const later = new Date(+now + SWEEP_MS);
+    const second = await readTemplateProofs(client, pulls, later, first.state);
+    expect(calls.sort()).toEqual(liveCalls.sort());
+    for (const kind of liveProofReads) {
+      const matching = second.reads.filter(({ object }) => object.split(":")[2] === kind);
+      expect(matching).toHaveLength(pulls.length);
+      expect(
+        matching.every(
+          (read) =>
+            read.observedAt === later.toISOString() &&
+            templateReadCurrent(second.reads, read.object),
+        ),
+      ).toBe(true);
+    }
+    const immutable = second.reads.filter(({ object }) =>
+      ["delta", "tree", "codeowners"].includes(object.split(":")[2] ?? ""),
+    );
+    expect(immutable).toHaveLength(pulls.length * 4);
+    expect(immutable.every(({ observedAt }) => observedAt === at)).toBe(true);
+  });
+
+  it.each(["gh: You have exceeded a secondary rate limit (HTTP 403)", "gh: HTTP 429"])(
+    "stops sending as soon as a worker receives %s",
+    async (stderr) => {
+      const { pulls, answer, gh } = proofBatch();
+      const first = await readTemplateProofs(gh(), pulls, now, {});
+      let resume = () => {};
+      const firstWave = new Promise<void>((resolve) => {
+        resume = resolve;
+      });
+      const calls: string[] = [];
+      const firstPull = `repos/${required(pulls[0]).repo}/pulls/${required(pulls[0]).pr.number}`;
+      const client = gh(async (path) => {
+        calls.push(path);
+        if (path === firstPull) return { stdout: "", stderr, exit: 1 };
+        if (path !== "user") await firstWave;
+        return answer(path);
+      });
+      const pending = readTemplateProofs(client, pulls, new Date(+now + SWEEP_MS), first.state);
+      await setImmediate();
+      resume();
+      const result = await pending;
+
+      expect(calls).toEqual([
+        "user",
+        ...pulls.slice(0, 4).map(({ repo, pr }) => `repos/${repo}/pulls/${pr.number}`),
+      ]);
+      const queued = required(pulls[4]);
+      const queuedProof = required(result.proofs[templateProofKey(queued.repo, queued.pr.number)]);
+      expect(result.reads.find(({ object }) => object === queuedProof.reads.pull)).toMatchObject({
+        failure: expect.stringMatching(/GitHub throttled|secondary rate limit/),
+        retainedFrom: at,
+      });
+      expect(templateReadCurrent(result.reads, queuedProof.reads.pull)).toBe(false);
+      expect(templateReadCurrent(result.reads, queuedProof.reads.rules)).toBe(false);
+      expect(queuedProof.reads.owner.slice(2)).toHaveLength(1);
+      expect(templateReadCurrent(result.reads, required(queuedProof.reads.owner[2]))).toBe(false);
+    },
+  );
+});
 
 function changeRun(
   capture: Capture,
