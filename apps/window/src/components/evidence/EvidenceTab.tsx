@@ -194,8 +194,9 @@ function evidenceOutcome(
     };
   }
   if (partlyRead(source)) {
+    // With reads cached, the area's observation is an old cached read's, not what a failure kept.
     const kept =
-      envelope?.state === "failed" && envelope.observedAt !== undefined
+      reused === undefined && envelope?.state === "failed" && envelope.observedAt !== undefined
         ? `Showing data from ${clockTime(envelope.observedAt, { now, hint: false })}.`
         : undefined;
     const why = [cause ?? outcome.why, kept].filter(Boolean).join(" ");

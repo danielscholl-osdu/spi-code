@@ -46,7 +46,7 @@ export type SweepSourceProgress = {
     readonly incomplete?: { readonly count: number; readonly total: number };
     /** Reads that failed in a source that still read; services are fleet ids, empty when a failed read is not a fork's. */
     readonly failed?: { readonly count: number; readonly services: readonly string[] };
-    /** Reads a source that read carried over from an earlier sweep, and the oldest one's observation. */
+    /** How many of a source's reads were carried over from an earlier sweep, out of all it made. */
     readonly reused?: { readonly count: number; readonly total: number };
   }
 );

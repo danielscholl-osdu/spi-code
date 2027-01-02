@@ -179,6 +179,14 @@ export const SweepSourceProgressSchema = z
   )
   .refine(
     (source) =>
+      source.state !== "cut" ||
+      source.reused === undefined ||
+      (source.reused.total === source.incomplete.total &&
+        source.reused.count <= source.incomplete.total - (source.incomplete.failed ?? 0)),
+    { message: "Reused reads disagree with the cut source's reads", path: ["reused"] },
+  )
+  .refine(
+    (source) =>
       !("endedAt" in source && source.endedAt && source.startedAt) ||
       Date.parse(source.endedAt) >= Date.parse(source.startedAt),
     { message: "A source cannot end before it starts", path: ["endedAt"] },

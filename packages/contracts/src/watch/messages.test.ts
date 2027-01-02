@@ -426,12 +426,13 @@ describe("sweep progress", () => {
       incomplete: { count: 1, total: 69 },
     };
     expect(withSource({ ...read, reused }).ok).toBe(true);
-    expect(withSource({ ...cut, reused }).ok).toBe(true);
+    expect(withSource({ ...cut, reused: { count: 16, total: 69 } }).ok).toBe(true);
     for (const invalid of [
       { ...read, reused: { ...reused, count: 0 } },
       { ...read, reused: { count: 16 } },
       { ...read, reused: { ...reused, extra: true } },
-      { ...cut, reused: { ...reused, count: 35 } },
+      { ...cut, reused },
+      { ...cut, incomplete: { count: 1, total: 69, failed: 5 }, reused: { count: 65, total: 69 } },
       { source: "radar", state: "skipped", code: "cadence", reason: "not due", reused },
     ]) {
       expect(withSource(invalid).ok).toBe(false);
