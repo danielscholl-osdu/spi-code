@@ -23,7 +23,7 @@ import {
 } from "../../src/config.js";
 import { createContext } from "../../src/context.js";
 import { RecordingExec, ReplayExec } from "../../src/exec/index.js";
-import type { ExecOutput } from "../../src/exec/port.js";
+import type { Exec, ExecOutput } from "../../src/exec/port.js";
 import { emptyFacts, type GithubLists } from "../../src/facts.js";
 import { factsSchema } from "../../src/facts-schema.js";
 import { GATEWAY_RETRY_WAIT_MS, type GqlError, GraphqlBudget } from "../../src/forge.js";
@@ -842,6 +842,58 @@ test.each(["cut", "failed", "throttled"] as const)(
   },
 );
 
+test("run history that fails for a fork says so on its own source, and names the service", async () => {
+  const h = harness();
+  h.setRoute((cmd, args) => {
+    if (cmd !== "gh") return undefined;
+    // The harness serves no workflow list; an empty one leaves the recent runs page as the only failure.
+    if (args.some((arg) => arg.endsWith("/actions/workflows?per_page=100")))
+      return { stdout: JSON.stringify({ total: 0, workflows: [] }), stderr: "", exit: 0 };
+    return args.some((arg) => arg.startsWith("repos/owner/partition/actions/runs?per_page=60"))
+      ? { stdout: "", stderr: "run history unavailable", exit: 1 }
+      : undefined;
+  });
+  const calls: SweepProgress[] = [];
+  await createSweeper({ ...h.options, progress: (event) => calls.push(event) }).sweep();
+  expect(calls.filter((event) => event.kind === "source" && event.source === "history")).toEqual([
+    { kind: "source", source: "history", state: "reading", startedAt: START },
+    expect.objectContaining({
+      state: "cut",
+      failed: expect.objectContaining({ services: ["partition"] }),
+    }),
+  ]);
+});
+
+test("every command of a sweep runs while a source says it is reading", async () => {
+  const h = harness();
+  let reading: string | undefined;
+  const unlisted: string[] = [];
+  const note = (args: readonly unknown[]) => {
+    if (!reading) unlisted.push(JSON.stringify(args.slice(0, 2)));
+  };
+  const sweeper = createSweeper({
+    ...h.options,
+    exec: {
+      runJSON: <T>(...args: Parameters<Exec["runJSON"]>) => {
+        note(args);
+        return h.options.exec.runJSON<T>(...args);
+      },
+      runText: (...args) => {
+        note(args);
+        return h.options.exec.runText(...args);
+      },
+    },
+    progress: (event) => {
+      if (event.kind === "source") reading = event.state === "reading" ? event.source : undefined;
+    },
+  });
+  await sweeper.sweep();
+  expect(unlisted).toEqual([]);
+  h.advance(RELEASES_EVERY_MS);
+  await sweeper.sweep();
+  expect(unlisted).toEqual([]);
+});
+
 test("the collector reports releases in sweep order, including cadence skips and failed reads", async () => {
   const h = harness();
   const calls: SweepProgress[] = [];
@@ -863,9 +915,11 @@ test("the collector reports releases in sweep order, including cadence skips and
     "upstream",
     "radar",
     "security",
+    "history",
+    "rollout",
     "releases",
   ]);
-  expect(calls.filter((event) => event.kind === "source").slice(-2)).toEqual([
+  expect(calls.filter((event) => event.kind === "source").slice(-3, -1)).toEqual([
     { kind: "source", source: "releases", state: "reading", startedAt: START },
     {
       kind: "source",
@@ -878,7 +932,7 @@ test("the collector reports releases in sweep order, including cadence skips and
   calls.length = 0;
   await sweeper.sweep();
   expect(calls.filter((event) => event.kind === "source" && event.state === "skipped")).toEqual(
-    ["upstream", "radar", "security", "releases"].map((source) => ({
+    ["upstream", "radar", "security", "rollout", "releases", "ranges"].map((source) => ({
       kind: "source",
       source,
       state: "skipped",
@@ -894,7 +948,7 @@ test("the collector reports releases in sweep order, including cadence skips and
   );
   calls.length = 0;
   await sweeper.sweep({ force: true });
-  expect(calls.filter((event) => event.kind === "source").slice(-2)).toEqual([
+  expect(calls.filter((event) => event.kind === "source" && event.source === "releases")).toEqual([
     { kind: "source", source: "releases", state: "reading", startedAt: START },
     {
       kind: "source",
@@ -920,7 +974,7 @@ test("the collector reports releases in sweep order, including cadence skips and
   );
   calls.length = 0;
   await sweeper.sweep({ force: true });
-  expect(calls.filter((event) => event.kind === "source").slice(-2)).toEqual([
+  expect(calls.filter((event) => event.kind === "source" && event.source === "releases")).toEqual([
     { kind: "source", source: "releases", state: "reading", startedAt: START },
     {
       kind: "source",
@@ -1021,15 +1075,18 @@ test("a low budget defers every GitHub read but auth until the reset; an unknown
       sources.map((area) => ({ area, reason: "insufficient budget" })),
     );
     expect(calls.filter((event) => event.kind === "source" && event.state === "deferred")).toEqual(
-      sources.map((source) => ({
-        kind: "source",
-        source,
-        state: "deferred",
-        endedAt: START,
-        reason: "insufficient budget",
-        code: "budget",
-        resumeAt: "2099-01-01T00:00:00Z",
-      })),
+      // Run history and the Rollout page wait with the areas they read behind.
+      sources
+        .flatMap((s) => (s === "releases" ? ["history", "rollout", s] : [s]))
+        .map((source) => ({
+          kind: "source",
+          source,
+          state: "deferred",
+          endedAt: START,
+          reason: "insufficient budget",
+          code: "budget",
+          resumeAt: "2099-01-01T00:00:00Z",
+        })),
     );
     expect(calls.filter((event) => event.kind === "source" && event.state === "failed")).toEqual(
       [],
@@ -2341,7 +2398,7 @@ test("a GitHub throttle longer than the sweep may wait defers the remaining Grap
     { area: "releases", reason },
   ]);
   expect(calls.filter((event) => event.kind === "source" && event.state === "throttled")).toEqual(
-    ["fleet", "github", "details", "radar", "releases"].map((source) => ({
+    ["fleet", "github", "details", "radar", "rollout", "releases"].map((source) => ({
       kind: "source",
       source,
       state: "throttled",

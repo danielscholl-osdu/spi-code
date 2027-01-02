@@ -26,10 +26,17 @@ export const AREA_NAMES: Readonly<Record<AreaName, string>> = {
   security: "Security alerts",
 };
 
-const SOURCE_NAMES: Readonly<Record<string, string>> = { releases: "Release lines" };
+type SourceName = AreaName | "history" | "rollout" | "releases" | "ranges";
+
+const SOURCE_NAMES: Readonly<Record<string, string>> = {
+  history: "Run history",
+  rollout: "Rollout page",
+  releases: "Release lines",
+  ranges: "Older syncs",
+};
 
 /** What each sweep source reads, in the first-sweep list's fixed second column. */
-export const SOURCE_READS: Readonly<Record<AreaName | "releases", string>> = {
+export const SOURCE_READS: Readonly<Record<SourceName, string>> = {
   auth: "gh and glab",
   fleet: "forks, stack and rollout",
   github: "pull requests and checks",
@@ -41,13 +48,14 @@ export const SOURCE_READS: Readonly<Record<AreaName | "releases", string>> = {
   upstream: "GitLab master per fork",
   radar: "open merge requests upstream",
   security: "code scanning on each fork",
+  history: "two weeks of runs per repository",
+  rollout: "template sync on each fork",
   releases: "release PRs and tags",
+  ranges: "earlier upstream syncs",
 };
 
 export function sourceReads(source: string): string | undefined {
-  return Object.hasOwn(SOURCE_READS, source)
-    ? SOURCE_READS[source as keyof typeof SOURCE_READS]
-    : undefined;
+  return Object.hasOwn(SOURCE_READS, source) ? SOURCE_READS[source as SourceName] : undefined;
 }
 
 export function sourceName(source: string): string {

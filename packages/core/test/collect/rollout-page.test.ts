@@ -216,12 +216,13 @@ const exec: Exec = {
   },
 };
 
+let made: Awaited<ReturnType<typeof readRolloutPage>>;
 async function read() {
   const ctx = createContext({
     fleet: fleetOf([{ id: "file", repo: REPO, upstream: "osdu/file" }]),
     clock: { now: () => now },
   });
-  await readRolloutPage({
+  made = await readRolloutPage({
     ctx,
     exec,
     facts,
@@ -379,6 +380,9 @@ describe("exactly the template", () => {
       trees[HEAD] = reply;
       const page = await read();
       expect(page.failing).toEqual({ [REPO]: now.toISOString() });
+      expect(made).toEqual([
+        expect.objectContaining({ source: REPO, failure: expect.any(String) }),
+      ]);
       expect(page.forks[REPO]).toBe(kept);
       const since = now.toISOString();
       now = new Date(LIVE_NOW.getTime() + 120_000);

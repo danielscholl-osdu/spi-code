@@ -20,7 +20,8 @@ import { readRecordSchema } from "./record.js";
 
 export type SweepReads = Partial<Record<AreaName | "persist", readonly ReadRecord[]>>;
 
-export type SweepSource = AreaName | "releases";
+/** The areas, then the reads that follow them: each is listed with its own time. */
+export type SweepSource = AreaName | "history" | "rollout" | "releases" | "ranges";
 export type SweepReasonCode = "signin" | "budget" | "throttled" | "cadence" | "limit"
   | "unavailable" | "timeout" | "save" | "other";
 export type SweepReadDecision = boolean | {
@@ -112,7 +113,7 @@ export function sweepReadProgress(
 }
 
 /** Reads observed before the sweep began were reused from an earlier one, not read again. */
-function reusedReads(source: SweepSource, records: readonly ReadRecord[], sweptFrom: number) {
+export function reusedReads(source: SweepSource, records: readonly ReadRecord[], sweptFrom: number) {
   const reads = source === "auth" ? records.filter(countsForSweepSource) : records;
   const count = reads.filter((record) =>
     record.failure === undefined && record.retainedFrom === undefined &&
@@ -208,7 +209,7 @@ export interface SweeperOptions<C> {
   readonly prune?: (facts: Facts, cache: C, now: Date) => void;
   readonly context?: (facts: Facts, cache: C) => CoreContext;
   readonly beforeSweep?: (state: SweepState<C>) => void;
-  readonly afterAreas?: (input: SweepInput<C>) => Promise<void>;
+  readonly afterAreas?: (input: SweepInput<C> & { readonly startedAt: Date }) => Promise<void>;
   readonly inflight?: SweepInflight<C>;
   readonly dispatched?: (facts: Facts, reads: SweepReads) => Record<string, string>;
   readonly progress?: SweepProgressHook;
@@ -540,6 +541,7 @@ export class Sweeper<C> {
       if (!(await this.area(area, exec, force, started.getTime()))) errors++;
     }
     await this.opts.afterAreas?.({
+      startedAt: started,
       ctx: this.context(), exec, clock: this.clock, force,
       facts: this.facts, cache: this.cache, reads: this.reads,
       progress: this.opts.progress ? this.notify : undefined,

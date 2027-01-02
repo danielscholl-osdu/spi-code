@@ -4,6 +4,7 @@
 import { isDeepStrictEqual } from "node:util";
 import { MARKER_PATH, SYNC_TEMPLATE_WORKFLOW, TEMPLATE_REPO } from "../config.js";
 import type { Facts, PrFact, RolloutPageFork, RolloutPull } from "../facts.js";
+import type { ReadRecord } from "../evidence/index.js";
 import { ForgeError, Gh, type GraphqlBudget } from "../forge.js";
 import { type BlobTree, differsFromTemplate } from "../model/rollout-page/exact.js";
 import {
@@ -13,7 +14,7 @@ import { isTemplateProofCandidate, templateProofKey } from "../model/template-pr
 import type { CollectorCache } from "../sweep/cache.js";
 import { due } from "../sweep/cadence.js";
 import type { SweepInput } from "../sweep/sweeper.js";
-import { pool } from "../util.js";
+import { errorText, pool } from "../util.js";
 import {
   GITHUB_READS_AT_ONCE, readRolloutFork, readRolloutTemplateMain,
 } from "./github-read.js";
@@ -162,11 +163,12 @@ const median = (values: readonly number[]) => [...values].sort((a, b) => a - b)[
 /**
  * What the rollout page needs beside the sweep, for every fork, or for `repos` alone, whose pull requests, runs
  * and proofs are then read again too. A fork whose read fails keeps its last row and that row's time.
+ * Returns what it read, one record per fork it asked about, or undefined with no template target.
  */
 export async function readRolloutPage(
   input: SweepInput<CollectorCache>,
   { repos, budget }: { repos?: readonly string[]; budget?: GraphqlBudget } = {},
-): Promise<void> {
+): Promise<ReadRecord[] | undefined> {
   const { ctx, facts, reads, cache, clock } = input;
   const gh = new Gh(input.exec, undefined, budget);
   const effective = effectiveTemplateTarget(
@@ -174,6 +176,11 @@ export async function readRolloutPage(
   const { target } = effective;
   const synced = facts.template.data?.synced;
   if (!target || !synced) return;
+  const records: ReadRecord[] = [];
+  const record = (source: string, object: string, error?: unknown): ReadRecord => ({
+    source, object, observedAt: clock.now().toISOString(), completeness: { kind: "complete" },
+    ...(error === undefined ? {} : { failure: errorText(error) }),
+  });
   const kept = facts.rolloutPage?.target === target.sha ? facts.rolloutPage : undefined;
   const failing: Record<string, string> = { ...kept?.failing };
   const forks = { ...kept?.forks };
@@ -184,8 +191,9 @@ export async function readRolloutPage(
   try {
     tree ??= Object.fromEntries(Object.entries(await readTree(gh, TEMPLATE_REPO, target.sha))
       .filter(([path]) => consequenceOf(path, synced) !== null));
-  } catch {
+  } catch (error) {
     // Without it no pull request is proved, and the next read asks again.
+    records.push(record(TEMPLATE_REPO, "rollout-tree", error));
   }
   const moved: { repo: string; pr: PrFact }[] = [];
   await pool(ctx.fleet.forks.filter(({ repo }) => !repos || repos.includes(repo)), GITHUB_READS_AT_ONCE, async ({ repo }) => {
@@ -222,8 +230,10 @@ export async function readRolloutPage(
         readAt: now.toISOString(), ...pulls, sync: sync.runs, validation: validation.runs,
       };
       delete failing[repo];
-    } catch {
+      records.push(record(repo, "rollout-page"));
+    } catch (error) {
       failing[repo] ??= now.toISOString();
+      records.push(record(repo, "rollout-page", error));
     }
     if (!repos && due(usual[repo]?.at, USUAL_EVERY_MS, now, false)) {
       try {
@@ -243,6 +253,7 @@ export async function readRolloutPage(
   if (moved.length && facts.template.data) {
     const result = await readTemplateProofs(gh, moved, clock.now(), cache.template);
     cache.template = result.state;
+    records.push(...result.reads);
     const fresh = new Set(result.reads.map(({ source, object }) => `${source}:${object}`));
     reads.template = [
       ...(reads.template ?? []).filter(({ source, object }) => !fresh.has(`${source}:${object}`)), ...result.reads,
@@ -262,4 +273,5 @@ export async function readRolloutPage(
     ...(Object.keys(failing).length ? { failing: live(failing) } : {}),
     usual: live(usual),
   };
+  return records;
 }

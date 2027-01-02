@@ -16,7 +16,7 @@ import {
 } from "./words.js";
 import "./sweep.css";
 
-const GITLAB_SOURCES: ReadonlySet<string> = new Set(["upstream", "radar"]);
+const GITLAB_SOURCES: ReadonlySet<string> = new Set(["upstream", "radar", "ranges"]);
 
 function outcomeOf(
   progress: SweepProgress,

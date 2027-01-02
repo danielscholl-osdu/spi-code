@@ -40,7 +40,7 @@ import { due } from "./cadence.js";
 import { collectorInflight } from "./inflight.js";
 import {
   type SweepArea, type SweepInput, type SweepPersist, Sweeper, type SweeperOptions,
-  type SweepProgressHook, type SweepReadDecision, sweepFailureProgress, sweepReadProgress,
+  type SweepProgressHook, type SweepReadDecision, reusedReads, sweepFailureProgress, sweepReadProgress,
   type SweepSource,
   type SweepReasonCode,
 } from "./sweeper.js";
@@ -534,12 +534,76 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       dropAsked(cache);
       // Kept even where the area failed: one list can be read in every repository that lost the other.
       if (securitySources) facts.securitySources = securitySources;
-      if (readRunHistory) {
+      const now = () => clock.now().toISOString();
+      const reading = (source: SweepSource) =>
+        progress?.({ kind: "source", source, state: "reading", startedAt: now() });
+      const ended = (source: SweepSource, records: readonly ReadRecord[]) => {
+        if (!progress) return;
+        const held = saysThrottled(failureOf(records) ?? "") ? throttledReason() : undefined;
+        const outcome = sweepReadProgress(source, records, now(), held?.code, undefined, ctx.fleet);
+        progress({
+          ...outcome,
+          ...(outcome.state === "read" || outcome.state === "cut"
+            ? reusedReads(source, records, input.startedAt.getTime()) : {}),
+          ...(outcome.state !== "cut" && held ? { state: "throttled", code: "throttled", resumeAt: held.resumeAt } : {}),
+        });
+      };
+      // A read after the areas is a source of its own, so the list accounts for the sweep's time.
+      const source = async (
+        name: SweepSource, read: () => Promise<readonly ReadRecord[]>, made: () => readonly ReadRecord[] = () => [],
+      ) => {
+        reading(name);
+        readingSource = name;
+        notify = progress;
+        try {
+          ended(name, await read());
+        } catch (error) {
+          progress?.(sweepFailureProgress(name, error, made(), now()));
+          throw error;
+        } finally {
+          readingSource = undefined;
+          notify = undefined;
+        }
+      };
+      // A read that waits on an area the sweep put off says why that area waited.
+      const notRead = (name: SweepSource, needs: AreaName) => {
+        const held = throttledReason();
+        const deferred = cache.budget.deferred.find(({ area }) => area === needs);
+        const { resetAt } = account.snapshot();
+        progress?.({
+          kind: "source", source: name, endedAt: now(),
+          ...(held ? { state: "throttled", ...held }
+            : deferred
+              ? { state: "deferred", code: "budget", reason: deferred.reason, ...(resetAt ? { resumeAt: resetAt } : {}) }
+              : { state: "skipped", code: "cadence", reason: "not due" }),
+        });
+      };
+      if (!readRunHistory) notRead("history", "runs");
+      else await source("history", async () => {
         facts.serviceRuns = await readServiceRuns(new Gh(exec, undefined, account), ctx,
           facts.serviceRuns, cache.lifecycle.runJobs,
           [...ctx.fleet.forks.map(({ repo }) => repo), TEMPLATE_REPO]);
+        return Object.entries(facts.serviceRuns).flatMap(([repo, { read, workflowReads, jobs }]) =>
+          [read, ...(workflowReads ?? []), ...jobs].map((record) => ({ ...record, source: repo })));
+      });
+      if (throttledReason()) notRead("rollout", "template");
+      else {
+        reading("rollout");
+        readingSource = "rollout";
+        notify = progress;
+        try {
+          const records = await readRolloutPage(input, { budget: account });
+          // No records and no put-off template means there is no template change to follow.
+          if (records) ended("rollout", records);
+          else notRead("rollout", "template");
+        } catch (error) {
+          progress?.(sweepFailureProgress("rollout", error, [], now()));
+          throw error;
+        } finally {
+          readingSource = undefined;
+          notify = undefined;
+        }
       }
-      if (!throttledReason()) await readRolloutPage(input, { budget: account });
       // A read that failed or was cut by failures is due again before its interval.
       const releasesDue = due(cache.releases.at, RELEASES_EVERY_MS, clock.now(), force) ||
         cache.releases.records.some((r) => r.failure) || isDeferred(cache, "releases") ||
@@ -568,32 +632,12 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
         const decision = planned("releases", 5);
         if (decision?.kind === "run") {
           const reader = releaseReader();
-          progress?.({
-            kind: "source", source: "releases", state: "reading", startedAt: clock.now().toISOString(),
-          });
-          readingSource = "releases";
-          notify = progress;
-          try {
+          await source("releases", async () => {
             await reader.read({ force: true, ...(facts.github.data ? { openPrs: facts.github.data.repos } : {}) });
-          } catch (error) {
-            progress?.(sweepFailureProgress("releases", error, reader.records, clock.now().toISOString()));
-            throw error;
-          } finally {
-            readingSource = undefined;
-            notify = undefined;
-          }
-          asked.add("releases");
-          dropAsked(cache);
-          if (progress) {
-            const held = saysThrottled(failureOf(reader.records) ?? "") ? throttledReason() : undefined;
-            const outcome = sweepReadProgress(
-              "releases", reader.records, clock.now().toISOString(), held?.code, undefined, ctx.fleet,
-            );
-            progress({
-              ...outcome,
-              ...(outcome.state !== "cut" && held ? { state: "throttled", code: "throttled", resumeAt: held.resumeAt } : {}),
-            });
-          }
+            asked.add("releases");
+            dropAsked(cache);
+            return reader.records;
+          }, () => reader.records);
           cache.history = [...cache.history.filter((h) => h.area !== "releases"),
             { area: "releases", cost: account.snapshot().spent - snapshot.spent }];
         } else {
@@ -618,12 +662,28 @@ export function createSweeper(options: CollectorOptions): Sweeper<CollectorCache
       // Nothing else reads these, so a sweep that put off any other read, or met a throttle, asks for none of them.
       const putOff = cache.budget.deferred.length > 0 || throttleMet || !!account.throttle();
       const held = new Set(reads.upstream?.flatMap(({ source, failure }) => (failure === undefined ? [] : [source])));
-      facts.syncRanges = await readOlderRanges(new Glab(exec), {
-        repos: facts.github.data?.repos ?? {}, githubReads: reads.github, githubFailed: facts.github.error !== undefined,
-        compares: cache.upstream, kept: facts.syncRanges,
-        asks: (fork, last) => !putOff && !!facts.upstream.data?.[fork.id] && !held.has(fork.upstream) &&
-          due(last?.observedAt, GITLAB_EVERY_MS, clock.now(), force),
-      }, ctx);
+      // It reads GitLab only for a range not yet whole, so it is listed as read only when it asks.
+      let ranged = false;
+      try {
+        facts.syncRanges = await readOlderRanges(new Glab(exec), {
+          repos: facts.github.data?.repos ?? {}, githubReads: reads.github, githubFailed: facts.github.error !== undefined,
+          compares: cache.upstream, kept: facts.syncRanges,
+          asks: (fork, last) => {
+            const asks = !putOff && !!facts.upstream.data?.[fork.id] && !held.has(fork.upstream) &&
+              due(last?.observedAt, GITLAB_EVERY_MS, clock.now(), force);
+            if (asks && !ranged) {
+              ranged = true;
+              reading("ranges");
+            }
+            return asks;
+          },
+        }, ctx);
+      } catch (error) {
+        progress?.(sweepFailureProgress("ranges", error, [], now()));
+        throw error;
+      }
+      if (ranged) ended("ranges", Object.values(facts.syncRanges).flatMap((ranges) => ranges.flatMap(({ read }) => read ?? [])));
+      else progress?.({ kind: "source", source: "ranges", state: "skipped", endedAt: now(), code: "cadence", reason: "not due" });
       const snapshot = account.snapshot();
       cache.budget = {
         cost: snapshot.spent - baseline.spent, calls: snapshot.calls - baseline.calls,

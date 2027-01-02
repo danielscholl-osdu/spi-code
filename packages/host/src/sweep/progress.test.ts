@@ -194,7 +194,10 @@ it("folds every real core fake-sweep boundary through the strict contract", asyn
     "upstream",
     "radar",
     "security",
+    "history",
+    "rollout",
     "releases",
+    "ranges",
   ]);
   expect(feed.latest?.sources.find(({ source }) => source === "github")).toMatchObject({
     state: "cut",

@@ -95,6 +95,7 @@ Evidence is a page in the centre that says how SPI Code knows what it shows.
 - It opens from a "n not read" pill or mark, from ⌀ on a place, or from the footer sweep. The pill in the top row opens what the whole view did not read.
 - For a selection it lists what was not read first, then the reads behind it with their times, then the areas core attributes, and offers "Whole sweep ›". With nothing selected it shows the whole sweep: each source's mark, name and one phrase, with a muted cause line under a partial or failed one.
 - "‹ Today", or the place it came from, returns to that page with the same row, card or popover open.
+- Every read a sweep makes falls under a source, so the sources' times add up to the sweep's. Run history, Rollout page, Release lines and Older syncs follow the areas; one with nothing to read says why.
 - A source that took reads from an earlier sweep says how many of its reads were cached, out of how many, and never the oldest one's age as its own. A read made earlier in the same sweep is not cached.
 - A failure is said once, in one tone. A source with no read says "not read yet", never zero.
 - After a failed or partial read its button reads Read again, a normal sweep that reads every due source, failed ones included.

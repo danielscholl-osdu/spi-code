@@ -27,7 +27,10 @@ const sources = [
   "upstream",
   "radar",
   "security",
+  "history",
+  "rollout",
   "releases",
+  "ranges",
 ] as const;
 
 const reasons: Record<SweepReasonCode, string> = {
