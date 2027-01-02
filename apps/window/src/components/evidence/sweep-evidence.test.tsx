@@ -1617,9 +1617,22 @@ it("says on the Evidence page once the snapshot holds a reused read, even one cu
         ? { ...source, state: "cut", incomplete: { count: 0, failed: 1, total: 5 }, reused }
         : source,
   );
+  // The runs area's oldest read is a cached one, which says nothing of what its failed read kept.
+  const areas = body.areas.map((entry) =>
+    entry.area === "runs"
+      ? {
+          ...entry,
+          envelope: {
+            ...entry.envelope,
+            state: "failed",
+            observedAt: "2026-10-09T17:00:00.000Z",
+          } as Envelope,
+        }
+      : entry,
+  );
   const view = await render(
     <SweepEvidence
-      snapshot={body}
+      snapshot={{ ...body, areas }}
       sweep={null}
       completed={SweepProgressSchema.parse({ ...list, sources })}
       now={at}
@@ -1631,6 +1644,7 @@ it("says on the Evidence page once the snapshot holds a reused read, even one cu
     const cached = "1 of 5 reads cached";
     expect(rows.get("Template")).toBe(`read · <1\u00a0s · ${cached}`);
     expect(rows.get("Workflow runs")).toContain(` · ${cached}`);
+    expect(view.container.textContent).not.toContain("Showing data from");
     expect(rows.get("Stack lifecycle runs")).toMatch(/ read · 65 of 69 reads cached$/);
     expect(rows.get("Run approvals")).toBe("read · 6\u00a0s");
   } finally {
